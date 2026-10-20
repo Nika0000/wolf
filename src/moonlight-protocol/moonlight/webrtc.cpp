@@ -120,12 +120,12 @@ std::string serialize_offer_attributes(const OfferParams &params) {
   auto attr = [](std::string_view name, const std::string &value) {
     return std::string(ATTR_PREFIX) + std::string(name) + ":" + value + "\r\n";
   };
-  auto out = attr("app-id", std::to_string(params.app_id)) +
-             attr("mode",
-                  std::to_string(params.width) + "x" + std::to_string(params.height) + "x" +
-                      std::to_string(params.fps)) +
-             attr("bitrate", std::to_string(params.bitrate_kbps)) + attr("hdr", params.hdr ? "1" : "0") +
-             attr("local-audio-play-mode", params.local_audio_play_mode ? "1" : "0");
+  auto out =
+      attr("app-id", std::to_string(params.app_id)) +
+      attr("mode",
+           std::to_string(params.width) + "x" + std::to_string(params.height) + "x" + std::to_string(params.fps)) +
+      attr("bitrate", std::to_string(params.bitrate_kbps)) + attr("hdr", params.hdr ? "1" : "0") +
+      attr("local-audio-play-mode", params.local_audio_play_mode ? "1" : "0");
   if (params.preferred_codec)
     out += attr("preferred-codec", std::to_string(*params.preferred_codec));
   if (params.preferred_audio)
@@ -141,11 +141,7 @@ std::string serialize_answer_attributes(std::string_view app_name) {
   }
   // The value runs to the end of the line, so line breaks must not be smuggled in
   std::string name(app_name);
-  std::replace_if(
-      name.begin(),
-      name.end(),
-      [](char c) { return c == '\r' || c == '\n'; },
-      ' ');
+  std::replace_if(name.begin(), name.end(), [](char c) { return c == '\r' || c == '\n'; }, ' ');
   return std::string(ATTR_PREFIX) + "app-name:" + name + "\r\n";
 }
 
@@ -357,9 +353,8 @@ static void put_le32(std::vector<std::uint8_t> &out, std::uint32_t value) {
 /**
  * Builds an INPUT_PKT: LE type and length, BE data_size, LE input type, then the zero padded `body`
  */
-static InputPacket make_input_packet(std::uint32_t input_type,
-                                     std::size_t total_size,
-                                     const std::vector<std::uint8_t> &body) {
+static InputPacket
+make_input_packet(std::uint32_t input_type, std::size_t total_size, const std::vector<std::uint8_t> &body) {
   std::vector<std::uint8_t> out;
   out.reserve(total_size);
   put_le16(out, INPUT_DATA);

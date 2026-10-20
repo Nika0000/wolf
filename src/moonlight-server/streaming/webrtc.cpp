@@ -1,5 +1,5 @@
-#include <core/gstreamer.hpp>
 #include <control/input_handler.hpp>
+#include <core/gstreamer.hpp>
 #include <gst/gst.h>
 #include <helpers/logger.hpp>
 #include <streaming/playout_delay.hpp>
@@ -75,9 +75,7 @@ static std::optional<std::string> nat_copy_of_host_candidate(std::string_view li
   return copy;
 }
 
-std::string finalize_answer(std::string_view sdp,
-                            std::string_view app_name,
-                            const std::optional<std::string> &nat_ip) {
+std::string finalize_answer(std::string_view sdp, std::string_view app_name, const std::optional<std::string> &nat_ip) {
   std::string out;
   bool attributes_added = false;
   for (auto line : split_lines(sdp)) {
@@ -350,7 +348,9 @@ static void on_connection_state(GObject *object, GParamSpec *, gpointer user_dat
 static GstPadProbeReturn on_first_buffer(GstPad *pad, GstPadProbeInfo *, gpointer user_data) {
   auto caps = gst_pad_get_current_caps(pad);
   auto caps_text = caps ? gst_caps_to_string(caps) : nullptr;
-  logs::log(logs::debug, "[WEBRTC] First buffer on {}, caps: {}", *static_cast<std::string *>(user_data),
+  logs::log(logs::debug,
+            "[WEBRTC] First buffer on {}, caps: {}",
+            *static_cast<std::string *>(user_data),
             caps_text ? caps_text : "none");
   g_free(caps_text);
   if (caps) {
@@ -360,9 +360,11 @@ static GstPadProbeReturn on_first_buffer(GstPad *pad, GstPadProbeInfo *, gpointe
 }
 
 static void watch_first_buffer(GstPad *pad, std::string label) {
-  gst_pad_add_probe(
-      pad, GST_PAD_PROBE_TYPE_BUFFER, on_first_buffer, new std::string(std::move(label)),
-      [](gpointer data) { delete static_cast<std::string *>(data); });
+  gst_pad_add_probe(pad,
+                    GST_PAD_PROBE_TYPE_BUFFER,
+                    on_first_buffer,
+                    new std::string(std::move(label)),
+                    [](gpointer data) { delete static_cast<std::string *>(data); });
 }
 
 static void watch_media_flow(GstElement *pipeline, GstElement *webrtc) {
@@ -420,7 +422,10 @@ static gboolean on_media_snapshot(gpointer user_data) {
   while (gst_iterator_next(elements, &item) == GST_ITERATOR_OK) {
     auto element = GST_ELEMENT(g_value_get_object(&item));
     if (auto pad = gst_element_get_static_pad(element, "src")) {
-      logs::log(logs::debug, "[WEBRTC] Snapshot {}: {} src last flow: {}", session_id, GST_ELEMENT_NAME(element),
+      logs::log(logs::debug,
+                "[WEBRTC] Snapshot {}: {} src last flow: {}",
+                session_id,
+                GST_ELEMENT_NAME(element),
                 gst_flow_get_name(GST_PAD_LAST_FLOW_RETURN(pad)));
       gst_object_unref(pad);
     }
@@ -440,9 +445,13 @@ static gboolean on_media_snapshot(gpointer user_data) {
       GstWebRTCRTPTransceiverDirection direction;
       guint mline;
       g_object_get(transceiver, "kind", &kind, "direction", &direction, "mlineindex", &mline, nullptr);
-      logs::log(logs::debug, "[WEBRTC] Snapshot {}: transceiver {} kind={} direction={} mline={}", session_id, i,
+      logs::log(logs::debug,
+                "[WEBRTC] Snapshot {}: transceiver {} kind={} direction={} mline={}",
+                session_id,
+                i,
                 enum_nick(GST_TYPE_WEBRTC_KIND, kind),
-                enum_nick(GST_TYPE_WEBRTC_RTP_TRANSCEIVER_DIRECTION, direction), mline);
+                enum_nick(GST_TYPE_WEBRTC_RTP_TRANSCEIVER_DIRECTION, direction),
+                mline);
     }
     g_array_unref(transceivers);
   }
@@ -452,7 +461,8 @@ static gboolean on_media_snapshot(gpointer user_data) {
 static gboolean on_gathering_timeout(gpointer user_data) {
   auto impl = static_cast<Peer::Impl *>(user_data);
   if (!impl->answered) {
-    logs::log(logs::debug, "[WEBRTC] Session {}: ICE gathering timed out, answering with the candidates found so far",
+    logs::log(logs::debug,
+              "[WEBRTC] Session {}: ICE gathering timed out, answering with the candidates found so far",
               impl->params.session.session_id);
     impl->finish_negotiation();
   }
@@ -560,11 +570,31 @@ static void set_codec_preferences(GstElement *webrtc, const moonlight::webrtc::M
 
     GstCaps *caps = nullptr;
     if (peer_media && g_str_equal(peer_media, "video")) {
-      caps = gst_caps_new_simple("application/x-rtp", "media", G_TYPE_STRING, "video", "encoding-name", G_TYPE_STRING,
-                                 video_name, "clock-rate", G_TYPE_INT, 90000, nullptr);
+      caps = gst_caps_new_simple("application/x-rtp",
+                                 "media",
+                                 G_TYPE_STRING,
+                                 "video",
+                                 "encoding-name",
+                                 G_TYPE_STRING,
+                                 video_name,
+                                 "clock-rate",
+                                 G_TYPE_INT,
+                                 90000,
+                                 nullptr);
     } else if (peer_media && g_str_equal(peer_media, "audio")) {
-      caps = gst_caps_new_simple("application/x-rtp", "media", G_TYPE_STRING, "audio", "encoding-name", G_TYPE_STRING,
-                                 "OPUS", "clock-rate", G_TYPE_INT, 48000, "payload", G_TYPE_INT, media.audio_pt,
+      caps = gst_caps_new_simple("application/x-rtp",
+                                 "media",
+                                 G_TYPE_STRING,
+                                 "audio",
+                                 "encoding-name",
+                                 G_TYPE_STRING,
+                                 "OPUS",
+                                 "clock-rate",
+                                 G_TYPE_INT,
+                                 48000,
+                                 "payload",
+                                 G_TYPE_INT,
+                                 media.audio_pt,
                                  nullptr);
     }
     if (caps) {

@@ -49,8 +49,7 @@ std::shared_ptr<events::JoypadTypes> create_new_joypad(const events::StreamSessi
     }
   });
 
-  auto on_adaptive_trigger_fn = ([send_feedback, controller_number](
-                                     const inputtino::PS5Joypad::TriggerEffect &effect) {
+  auto on_adaptive_trigger_fn = ([send_feedback, controller_number](const inputtino::PS5Joypad::TriggerEffect &effect) {
     auto rumble_pkt = ControlAdaptiveTriggerPacket{
         .header{.type = ADAPTIVE_TRIGGER_EVENT, .length = sizeof(ControlAdaptiveTriggerPacket) - sizeof(ControlPacket)},
         .controller_number = boost::endian::native_to_little((uint16_t)controller_number),
@@ -752,9 +751,7 @@ void controller_battery(const CONTROLLER_BATTERY_PACKET &pkt, events::StreamSess
   }
 }
 
-void handle_input(events::StreamSession &session,
-                  ControlFeedbackFn send_feedback,
-                  INPUT_PKT *pkt) {
+void handle_input(events::StreamSession &session, ControlFeedbackFn send_feedback, INPUT_PKT *pkt) {
   session.last_input_at_ns->store(
       std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
           .count());

@@ -16,9 +16,7 @@ using namespace wolf::core;
 /**
  * Side effect: session devices might be updated when hotplugging
  */
-void handle_input(events::StreamSession &session,
-                  ControlFeedbackFn send_feedback,
-                  INPUT_PKT *pkt);
+void handle_input(events::StreamSession &session, ControlFeedbackFn send_feedback, INPUT_PKT *pkt);
 
 void mouse_move_rel(const MOUSE_MOVE_REL_PACKET &pkt, events::StreamSession &session);
 

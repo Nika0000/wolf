@@ -314,8 +314,8 @@ struct AudioSession {
  * ICE settings for browser (WebRTC) sessions, applied to webrtcbin's ICE agent
  */
 struct WebRTCIceConfig {
-  std::string stun_server; ///< "stun://host:port", empty for none
-  std::string turn_server; ///< "turn://user:pass@host:port", empty for none
+  std::string stun_server;              ///< "stun://host:port", empty for none
+  std::string turn_server;              ///< "turn://user:pass@host:port", empty for none
   std::optional<unsigned> udp_port_min; ///< restrict the ICE UDP ports, needs both bounds
   std::optional<unsigned> udp_port_max;
   std::optional<std::string> nat_1to1_ip; ///< advertised in addition to the local host candidates

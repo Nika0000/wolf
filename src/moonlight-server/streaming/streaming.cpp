@@ -36,10 +36,9 @@ gboolean structure_each(GQuark field_id, const GValue *value, gpointer user_data
   if (field_str == "WAYLAND_DISPLAY") {
     logs::log(logs::info, "Wayland display ready, listening on: {}", value_str);
     auto bus_data = static_cast<GstBusData *>(user_data);
-    bus_data->on_ready->set_value(
-        WaylandDisplayReady{.wayland_socket_name = value_str,
-                            .wayland_plugin = bus_data->wayland_plugin,
-                            .pipeline = bus_data->pipeline});
+    bus_data->on_ready->set_value(WaylandDisplayReady{.wayland_socket_name = value_str,
+                                                      .wayland_plugin = bus_data->wayland_plugin,
+                                                      .pipeline = bus_data->pipeline});
   }
 
   return TRUE;

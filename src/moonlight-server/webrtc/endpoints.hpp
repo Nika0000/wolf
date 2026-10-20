@@ -1,7 +1,7 @@
 #pragma once
 
-#include <events/events.hpp> // keep first, it enables the boost::future continuations
 #include <boost/thread/future.hpp>
+#include <events/events.hpp> // keep first, it enables the boost::future continuations
 #include <helpers/logger.hpp>
 #include <immer/atom.hpp>
 #include <immer/map.hpp>
@@ -112,9 +112,8 @@ inline std::string stream_location(std::uint32_t id) {
  * Looks up a stream by the id in the path, it has to belong to the authenticated client
  */
 template <class T>
-std::optional<std::pair<std::uint32_t, Stream>> find_stream(const Request<T> &req,
-                                                            const StreamsAtom &streams,
-                                                            const state::PairedClient &client) {
+std::optional<std::pair<std::uint32_t, Stream>>
+find_stream(const Request<T> &req, const StreamsAtom &streams, const state::PairedClient &client) {
   try {
     auto id = static_cast<std::uint32_t>(std::stoul(req->path_match[1].str()));
     if (auto stream = streams->load()->find(id); stream && stream->client_id == state::get_client_id(client)) {
@@ -152,19 +151,18 @@ std::optional<events::StreamSession> start_or_resume_session(const immer::box<st
     return std::nullopt;
   }
 
-  auto new_session = state::create_stream_session(
-      state,
-      *app,
-      client,
-      moonlight::DisplayMode{static_cast<int>(offer.width),
-                             static_cast<int>(offer.height),
-                             static_cast<int>(offer.fps),
-                             state->config->support_hevc,
-                             state->config->support_av1},
-      2, // stereo Opus only
-      "",
-      "",
-      events::SessionTransport::WEBRTC);
+  auto new_session = state::create_stream_session(state,
+                                                  *app,
+                                                  client,
+                                                  moonlight::DisplayMode{static_cast<int>(offer.width),
+                                                                         static_cast<int>(offer.height),
+                                                                         static_cast<int>(offer.fps),
+                                                                         state->config->support_hevc,
+                                                                         state->config->support_av1},
+                                                  2, // stereo Opus only
+                                                  "",
+                                                  "",
+                                                  events::SessionTransport::WEBRTC);
   new_session->ip = req->remote_endpoint().address().to_string();
 
   state->event_bus->fire_event(immer::box<events::StreamSession>(*new_session));
@@ -241,16 +239,16 @@ void post_offer(const Response<T> &resp,
 
   auto answer = std::make_shared<boost::promise<std::optional<std::string>>>();
   auto answer_future = answer->get_future();
-  state->event_bus->fire_event(immer::box<events::WebRTCSession>(
-      events::WebRTCSession{.session_id = session->session_id,
-                            .producer_id = *session->producer_id->load(),
-                            .offer_sdp = offer_sdp,
-                            .offer = *offer,
-                            .media = *media,
-                            .app_name = session->app->base.title,
-                            .ice = settings.ice,
-                            .peer = peer,
-                            .answer = answer}));
+  state->event_bus->fire_event(
+      immer::box<events::WebRTCSession>(events::WebRTCSession{.session_id = session->session_id,
+                                                              .producer_id = *session->producer_id->load(),
+                                                              .offer_sdp = offer_sdp,
+                                                              .offer = *offer,
+                                                              .media = *media,
+                                                              .app_name = session->app->base.title,
+                                                              .ice = settings.ice,
+                                                              .peer = peer,
+                                                              .answer = answer}));
 
   auto fail = [&](StatusCode status, std::string_view message) {
     streams->update([id](const immer::map<std::uint32_t, Stream> &current) { return current.erase(id); });
@@ -292,8 +290,8 @@ void pair_client(const Response<T> &resp,
   logs::log(logs::info, "[WEBRTC] {} ({}) asked to pair", pair_req->client_name, client_ip);
 
   auto pin = std::make_shared<boost::promise<std::string>>();
-  state->event_bus->fire_event(immer::box<events::PairSignal>(
-      events::PairSignal{.client_ip = client_ip, .host_ip = host_ip, .user_pin = pin}));
+  state->event_bus->fire_event(
+      immer::box<events::PairSignal>(events::PairSignal{.client_ip = client_ip, .host_ip = host_ip, .user_pin = pin}));
 
   // Whoever can enter the PIN on the host approves the browser, the PIN itself has no further meaning here
   pin->get_future().then([state, resp, req, settings, name = pair_req->client_name](boost::future<std::string> done) {
@@ -392,7 +390,8 @@ void register_endpoints(SimpleWeb::Server<T> &server,
     // Same as a Moonlight disconnect: the consumer ends, the session stays so that a later POST resumes it
     state->event_bus->fire_event(
         immer::box<events::PauseStreamEvent>(events::PauseStreamEvent{.session_id = stream->second.session_id}));
-    streams->update([id = stream->first](const immer::map<std::uint32_t, Stream> &current) { return current.erase(id); });
+    streams->update(
+        [id = stream->first](const immer::map<std::uint32_t, Stream> &current) { return current.erase(id); });
     reply<T>(resp, req, settings, StatusCode::success_ok);
   };
 }

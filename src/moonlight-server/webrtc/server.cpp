@@ -5,7 +5,8 @@ namespace wolf::webrtc {
 
 constexpr int IO_THREADS = 4; // POST waits for the answer while other requests keep being served
 
-template <class Server> static void start(Server &server, const immer::box<state::AppState> &state, const Settings &settings) {
+template <class Server>
+static void start(Server &server, const immer::box<state::AppState> &state, const Settings &settings) {
   server.config.port = settings.port;
   server.config.address = "0.0.0.0";
   server.config.thread_pool_size = IO_THREADS;
@@ -15,7 +16,10 @@ template <class Server> static void start(Server &server, const immer::box<state
 
   // The pairing handler (PIN page) that turns PairSignal into a PIN request lives in the Moonlight HTTP server
   server.start([&settings](unsigned short port) {
-    logs::log(logs::info, "WebRTC signaling server listening on port: {} ({})", port, settings.plain_http ? "HTTP" : "HTTPS");
+    logs::log(logs::info,
+              "WebRTC signaling server listening on port: {} ({})",
+              port,
+              settings.plain_http ? "HTTP" : "HTTPS");
   });
 }
 

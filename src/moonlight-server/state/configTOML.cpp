@@ -200,7 +200,9 @@ parse_apps(const std::vector<BaseApp> &apps,
             app_audio_settings.sink.value_or(default_audio_settings.sink.value()));
 
         /* Same source, video params and encoder as the Moonlight pipelines, only the sink differs */
-        auto webrtc_video_pipeline = [&](bool available, const std::string &params, const std::string &encoder,
+        auto webrtc_video_pipeline = [&](bool available,
+                                         const std::string &params,
+                                         const std::string &encoder,
                                          const std::string &sink) -> std::string {
           return available ? fmt::format("{} !\n{} !\n{} !\n{}",
                                          app_video_settings.source.value_or(default_video_settings.source.value()),
@@ -209,11 +211,11 @@ parse_apps(const std::vector<BaseApp> &apps,
                                          sink)
                            : "";
         };
-        auto h264_webrtc_gst_pipeline =
-            webrtc_video_pipeline(true,
-                                  h264_video_params,
-                                  app_video_settings.h264_encoder.value_or(default_video_settings.h264_encoder.value()),
-                                  webrtc_settings.h264_video_sink.value_or(DEFAULT_WEBRTC_H264_SINK));
+        auto h264_webrtc_gst_pipeline = webrtc_video_pipeline(
+            true,
+            h264_video_params,
+            app_video_settings.h264_encoder.value_or(default_video_settings.h264_encoder.value()),
+            webrtc_settings.h264_video_sink.value_or(DEFAULT_WEBRTC_H264_SINK));
         auto hevc_webrtc_gst_pipeline = webrtc_video_pipeline(
             default_video_settings.hevc_encoder.has_value(),
             hevc_video_params,
@@ -224,10 +226,10 @@ parse_apps(const std::vector<BaseApp> &apps,
             av1_video_params,
             app_video_settings.av1_encoder.value_or(default_video_settings.av1_encoder.value_or("")),
             webrtc_settings.av1_video_sink.value_or(DEFAULT_WEBRTC_AV1_SINK));
-        auto opus_webrtc_gst_pipeline =
-            fmt::format("{} !\n{}",
-                        app_audio_settings.source.value_or(default_audio_settings.source.value()),
-                        webrtc_settings.audio_pipeline.value_or(DEFAULT_WEBRTC_AUDIO_PIPELINE));
+        auto opus_webrtc_gst_pipeline = fmt::format(
+            "{} !\n{}",
+            app_audio_settings.source.value_or(default_audio_settings.source.value()),
+            webrtc_settings.audio_pipeline.value_or(DEFAULT_WEBRTC_AUDIO_PIPELINE));
 
         return immer::box<events::App>{
             events::App{.base = {.title = app.title,
@@ -458,11 +460,11 @@ void pair(const Config &cfg, const PairedClient &client) {
   // Update CFG
   cfg.paired_clients->update([&client](const PairedClientList &paired_clients) {
     // Removing the client if already present (see: https://github.com/games-on-whales/wolf/issues/211)
-    auto filtered_clients = paired_clients                                               //
-                            | ranges::views::filter([&client](auto paired_client) {      //
+    auto filtered_clients = paired_clients                                                     //
+                            | ranges::views::filter([&client](auto paired_client) {            //
                                 return get_client_id(*paired_client) != get_client_id(client); //
-                              })                                                         //
-                            | ranges::to<PairedClientList>();                            //
+                              })                                                               //
+                            | ranges::to<PairedClientList>();                                  //
     return filtered_clients.push_back(client);
   });
 
@@ -475,19 +477,20 @@ void pair(const Config &cfg, const PairedClient &client) {
 void unpair(const Config &cfg, const PairedClient &client) {
   // Update CFG
   cfg.paired_clients->update([&client](const PairedClientList &paired_clients) {
-    return paired_clients                                               //
-           | ranges::views::filter([&client](auto paired_client) {      //
+    return paired_clients                                                     //
+           | ranges::views::filter([&client](auto paired_client) {            //
                return get_client_id(*paired_client) != get_client_id(client); //
-             })                                                         //
-           | ranges::to<PairedClientList>();                            //
+             })                                                               //
+           | ranges::to<PairedClientList>();                                  //
   });
 
   // Update TOML
   auto tml = rfl::toml::load<WolfConfig, rfl::DefaultIfMissing>(cfg.config_source).value();
-  tml.paired_clients.erase(std::remove_if(tml.paired_clients.begin(),
-                                          tml.paired_clients.end(),
-                                          [&client](const auto &v) { return get_client_id(v) == get_client_id(client); }),
-                           tml.paired_clients.end());
+  tml.paired_clients.erase(
+      std::remove_if(tml.paired_clients.begin(),
+                     tml.paired_clients.end(),
+                     [&client](const auto &v) { return get_client_id(v) == get_client_id(client); }),
+      tml.paired_clients.end());
   rfl::toml::save(cfg.config_source, tml);
 }
 

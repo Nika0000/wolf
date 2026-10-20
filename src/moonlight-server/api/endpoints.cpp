@@ -352,8 +352,7 @@ void UnixSocketServer::endpoint_StreamSessionCreate(const HTTPRequest &req, std:
   // Fire the event
   state_->app_state->event_bus->fire_event(immer::box<events::StreamSession>(*new_session));
 
-  auto res =
-      StreamSessionCreated{.success = true, .session_id = new_session->session_id, .webrtc_token = webrtc_token};
+  auto res = StreamSessionCreated{.success = true, .session_id = new_session->session_id, .webrtc_token = webrtc_token};
   send_http(socket, 200, rfl::json::write(res));
 }
 
@@ -932,16 +931,19 @@ void UnixSocketServer::endpoint_UpdateClientSettings(const HTTPRequest &req, std
   auto merged_client = config::PairedClient{
       .client_cert = current_client->client_cert, // Immutable, changing this would mean a new client
       .app_state_folder = payload.app_state_folder.get().value_or(current_client->app_state_folder),
-      .settings = config::ClientSettings{
-          .run_uid = new_settings.run_gid.value_or(current_settings.run_uid),
-          .run_gid = new_settings.run_gid.value_or(current_settings.run_gid),
-          .controllers_override = new_settings.controllers_override.value_or(current_settings.controllers_override),
-          .mouse_acceleration = new_settings.mouse_acceleration.value_or(current_settings.mouse_acceleration),
-          .v_scroll_acceleration = new_settings.v_scroll_acceleration.value_or(current_settings.v_scroll_acceleration),
-          .h_scroll_acceleration = new_settings.h_scroll_acceleration.value_or(current_settings.h_scroll_acceleration),
-          .motion_controller_override =
-              new_settings.motion_controller_override.value_or(current_settings.motion_controller_override),
-      },
+      .settings =
+          config::ClientSettings{
+              .run_uid = new_settings.run_gid.value_or(current_settings.run_uid),
+              .run_gid = new_settings.run_gid.value_or(current_settings.run_gid),
+              .controllers_override = new_settings.controllers_override.value_or(current_settings.controllers_override),
+              .mouse_acceleration = new_settings.mouse_acceleration.value_or(current_settings.mouse_acceleration),
+              .v_scroll_acceleration =
+                  new_settings.v_scroll_acceleration.value_or(current_settings.v_scroll_acceleration),
+              .h_scroll_acceleration =
+                  new_settings.h_scroll_acceleration.value_or(current_settings.h_scroll_acceleration),
+              .motion_controller_override =
+                  new_settings.motion_controller_override.value_or(current_settings.motion_controller_override),
+          },
       .web_token_hash = current_client->web_token_hash}; // Immutable as well, it's the identity of browser clients
 
   update_client_settings(this->state_->app_state->config, std::stoull(payload.client_id.value()), merged_client);

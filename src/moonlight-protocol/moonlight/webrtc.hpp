@@ -124,7 +124,11 @@ struct TrickleCandidate {
  */
 std::vector<TrickleCandidate> parse_trickle_candidates(std::string_view sdpfrag);
 
-enum class VideoCodec { H264, H265, AV1 };
+enum class VideoCodec {
+  H264,
+  H265,
+  AV1
+};
 
 /**
  * Which video codecs Wolf can encode on this host

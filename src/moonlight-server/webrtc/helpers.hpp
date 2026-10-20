@@ -21,7 +21,7 @@ using EnvGetter = std::function<std::optional<std::string>(const char *)>;
 struct Settings {
   bool enabled = true;
   int port = 47986;
-  bool plain_http = false; ///< serve HTTP, for deployments behind a TLS terminating reverse proxy
+  bool plain_http = false;                       ///< serve HTTP, for deployments behind a TLS terminating reverse proxy
   std::vector<std::string> allowed_origins = {}; ///< CORS, "*" allows any origin
   events::WebRTCIceConfig ice = {};
 };

@@ -71,10 +71,7 @@ static void wolf_rtp_hdrext_playout_delay_init(WolfRTPHeaderExtPlayoutDelay *) {
 void register_playout_delay_extension() {
   static std::once_flag once;
   std::call_once(once, []() {
-    gst_element_register(nullptr,
-                         "rtphdrextplayoutdelay",
-                         GST_RANK_MARGINAL,
-                         WOLF_TYPE_RTP_HDREXT_PLAYOUT_DELAY);
+    gst_element_register(nullptr, "rtphdrextplayoutdelay", GST_RANK_MARGINAL, WOLF_TYPE_RTP_HDREXT_PLAYOUT_DELAY);
   });
 }
 

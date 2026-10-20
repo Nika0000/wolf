@@ -230,8 +230,8 @@ void run_control(int port,
                     immer::box<PauseStreamEvent>(PauseStreamEvent{.session_id = client_session->session_id}));
               } else if (sub_type == INPUT_DATA) {
                 immer::box<std::shared_ptr<ENetPeer>> enet_client = {to_shared_ptr(event.peer)};
-                ControlFeedbackFn send_feedback = [enet_client, aes_key = client_session->aes_key](
-                                                      std::string_view plaintext) {
+                ControlFeedbackFn send_feedback = [enet_client,
+                                                   aes_key = client_session->aes_key](std::string_view plaintext) {
                   encrypt_and_send(plaintext, aes_key, enet_client);
                 };
                 handle_input(client_session.value(), send_feedback, (INPUT_PKT *)decrypted.data());

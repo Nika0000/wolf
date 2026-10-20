@@ -54,9 +54,8 @@ inline std::optional<events::StreamSession> get_session_by_client(const immer::v
  *
  * @return that dummy client, only if a running WebRTC session belongs to it
  */
-inline std::optional<wolf::config::PairedClient> get_client_via_session_token(
-    const immer::vector<events::StreamSession> &sessions,
-    std::string_view token) {
+inline std::optional<wolf::config::PairedClient>
+get_client_via_session_token(const immer::vector<events::StreamSession> &sessions, std::string_view token) {
   if (token.empty()) {
     return std::nullopt;
   }
@@ -99,15 +98,15 @@ inline std::optional<events::Lobby> get_lobby_by_connected_session(const immer::
   return {};
 }
 
-inline std::shared_ptr<events::StreamSession> create_stream_session(immer::box<state::AppState> state,
-                                                                    const events::App &run_app,
-                                                                    const wolf::config::PairedClient &current_client,
-                                                                    const moonlight::DisplayMode &display_mode,
-                                                                    int audio_channel_count,
-                                                                    const std::string &aes_key,
-                                                                    const std::string &aes_iv,
-                                                                    events::SessionTransport transport =
-                                                                        events::SessionTransport::MOONLIGHT) {
+inline std::shared_ptr<events::StreamSession>
+create_stream_session(immer::box<state::AppState> state,
+                      const events::App &run_app,
+                      const wolf::config::PairedClient &current_client,
+                      const moonlight::DisplayMode &display_mode,
+                      int audio_channel_count,
+                      const std::string &aes_key,
+                      const std::string &aes_iv,
+                      events::SessionTransport transport = events::SessionTransport::MOONLIGHT) {
   auto full_path = std::filesystem::path(state->host->local_base_state_folder) / current_client.app_state_folder /
                    run_app.base.title;
   logs::log(logs::debug, "Host app state folder: {}, creating paths", full_path.string());
