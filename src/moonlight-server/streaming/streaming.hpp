@@ -28,6 +28,13 @@ struct WaylandDisplayReady {
    * we need a reference so that we can send events directly to it (mouse, keyboard, ...)
    */
   gstreamer::gst_element_ptr wayland_plugin;
+  /**
+   * A reference to the pipeline that owns the wayland_plugin element.
+   * Holders of wayland_plugin MUST also keep this pipeline alive at least as long as
+   * wayland_plugin: releasing the wayland source element after its parent pipeline has
+   * been finalized triggers a use-after-free in the element's finalize callback.
+   */
+  gstreamer::gst_element_ptr pipeline;
 };
 
 void start_video_producer(const std::string &session_id,

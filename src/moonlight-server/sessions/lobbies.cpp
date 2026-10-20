@@ -110,7 +110,7 @@ setup_lobbies_handlers(const immer::box<state::AppState> &app_state,
                 streaming::WaylandDisplayReady ready = fut.get();
 
                 auto wl_state =
-                    virtual_display::create_wayland_display(ready.wayland_plugin, ready.wayland_socket_name);
+                    virtual_display::create_wayland_display(ready.wayland_plugin, ready.wayland_socket_name, ready.pipeline);
                 // Set the wayland display
                 lobby->wayland_display->store(wl_state);
 

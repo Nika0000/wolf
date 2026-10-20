@@ -149,12 +149,13 @@ static void update_fec_info(const gst_rtp_moonlight_pay_video &rtpmoonlightpay,
                             int last_block_index = 0) {
   rtp_packet->packet.frameIndex = rtpmoonlightpay.frame_num;
 
+  auto sequence_number = rtpmoonlightpay.cur_seq_number + shard_idx;
+  rtp_packet->packet.streamPacketIndex = sequence_number << 8;
   rtp_packet->packet.fecInfo = (shard_idx << 12 | data_shards << 22 | fec_percentage << 4);
   rtp_packet->packet.multiFecBlocks = (block_index << 4) | last_block_index;
   rtp_packet->packet.multiFecFlags = 0x10;
 
   rtp_packet->rtp.header = 0x80 | FLAG_EXTENSION;
-  uint32_t sequence_number = rtpmoonlightpay.cur_seq_number + shard_idx;
   rtp_packet->rtp.sequenceNumber = boost::endian::native_to_big((uint16_t)sequence_number);
 }
 

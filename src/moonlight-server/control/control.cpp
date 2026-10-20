@@ -122,6 +122,15 @@ std::optional<events::StreamSession> get_current_session(const enet_clients_map 
   return std::nullopt;
 }
 
+bool has_connected_client_for_session(const enet_clients_map &connected_clients, const std::string &session_id) {
+  for (const auto &client : connected_clients) {
+    if (client.second->session_id == session_id) {
+      return true;
+    }
+  }
+  return false;
+}
+
 std::shared_ptr<ENetPeer> to_shared_ptr(ENetPeer *peer) {
   return std::shared_ptr<ENetPeer>(peer, [](auto _peer) {
     // DO NOTHING, we don't want to free peer, the lifecycle is dictated by enet
@@ -175,8 +184,22 @@ void run_control(int port,
         case ENET_EVENT_TYPE_DISCONNECT:
           logs::log(logs::debug, "[ENET] disconnected client: {}:{}", client_ip, client_port);
           connected_clients.update([peer = event.peer](const enet_clients_map &m) { return m.erase(peer); });
-          event_bus->fire_event(
-              immer::box<PauseStreamEvent>(PauseStreamEvent{.session_id = client_session->session_id}));
+          if (has_connected_client_for_session(*connected_clients.load(), client_session->session_id)) {
+            logs::log(logs::debug,
+                      "[ENET] Keeping session {} active because another client is connected",
+                      client_session->session_id);
+          } else {
+            std::thread([&connected_clients, event_bus, session_id = client_session->session_id]() {
+              std::this_thread::sleep_for(2s);
+              if (!has_connected_client_for_session(*connected_clients.load(), session_id)) {
+                event_bus->fire_event(immer::box<PauseStreamEvent>(PauseStreamEvent{.session_id = session_id}));
+              } else {
+                logs::log(logs::debug,
+                          "[ENET] Ignoring delayed pause for session {} because a client reconnected",
+                          session_id);
+              }
+            }).detach();
+          }
           break;
         case ENET_EVENT_TYPE_RECEIVE:
           enet_packet packet = {event.packet, enet_packet_destroy};

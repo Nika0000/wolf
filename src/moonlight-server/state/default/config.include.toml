@@ -442,9 +442,9 @@ video/x-h265, profile=main, stream-format=byte-stream\
 plugin_name = "nvcodec"
 check_elements = ["nvh264enc", "cudaconvertscale", "cudaupload"]
 encoder_pipeline = """
-nvh264enc preset=low-latency-hq zerolatency=true gop-size=0 rc-mode=cbr-ld-hq bitrate={bitrate} aud=false !
-h264parse !
-video/x-h264, profile=main, stream-format=byte-stream\
+nvh264enc gop-size=-1 bitrate={bitrate} aud=false rc-mode=cbr zerolatency=true preset=p1 tune=ultra-low-latency multi-pass=two-pass-quarter !
+h264parse config-interval=-1 !
+video/x-h264, profile=main, stream-format=byte-stream, alignment=au\
 """
 
 [[gstreamer.video.h264_encoders]]
@@ -452,8 +452,8 @@ plugin_name = "va"
 check_elements = ["vah264enc", "vapostproc"]
 encoder_pipeline = """
 vah264enc aud=false b-frames=0 ref-frames=1 num-slices={slices_per_frame} bitrate={bitrate} cpb-size={bitrate} key-int-max=1024 rate-control=cqp target-usage=6 !
-h264parse !
-video/x-h264, profile=main, stream-format=byte-stream\
+h264parse config-interval=-1 !
+video/x-h264, profile=main, stream-format=byte-stream, alignment=au\
 """
 
 [[gstreamer.video.h264_encoders]]
@@ -461,8 +461,8 @@ plugin_name = "va"
 check_elements = ["vah264lpenc", "vapostproc"] # lp: (Low Power)
 encoder_pipeline = """
 vah264lpenc aud=false b-frames=0 ref-frames=1 num-slices={slices_per_frame} bitrate={bitrate} cpb-size={bitrate} key-int-max=1024 rate-control=cqp target-usage=6 !
-h264parse !
-video/x-h264, profile=main, stream-format=byte-stream\
+h264parse config-interval=-1 !
+video/x-h264, profile=main, stream-format=byte-stream, alignment=au\
 """
 
 [[gstreamer.video.h264_encoders]]
@@ -470,8 +470,8 @@ plugin_name = "qsv"
 check_elements = ["qsvh264enc", "vapostproc"]
 encoder_pipeline = """
 qsvh264enc b-frames=0 gop-size=0 idr-interval=1 ref-frames=1 bitrate={bitrate} rate-control=cbr target-usage=6  !
-h264parse !
-video/x-h264, profile=main, stream-format=byte-stream\
+h264parse config-interval=-1 !
+video/x-h264, profile=main, stream-format=byte-stream, alignment=au\
 """
 
 [[gstreamer.video.h264_encoders]]
@@ -481,7 +481,8 @@ encoder_pipeline = """
 x264enc pass=qual tune=zerolatency speed-preset=superfast b-adapt=false bframes=0 ref=1
 sliced-threads=true threads={slices_per_frame} option-string="slices={slices_per_frame}:keyint=infinite:open-gop=0"
 b-adapt=false bitrate={bitrate} aud=false !
-video/x-h264, profile=high, stream-format=byte-stream\
+h264parse config-interval=-1 !
+video/x-h264, profile=high, stream-format=byte-stream, alignment=au\
 """
 
 ##############

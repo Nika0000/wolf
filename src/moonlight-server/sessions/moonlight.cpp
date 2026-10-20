@@ -164,7 +164,7 @@ setup_moonlight_handlers(const immer::box<state::AppState> &app_state,
             // Skip this when start_virtual_compositor=false (socket_name is empty); in that
             // case the lobby join will have already set the correct WaylandMouse/Keyboard/
             // TouchScreen and we must not overwrite them here.
-            auto wl_state = virtual_display::create_wayland_display(ready.wayland_plugin, ready.wayland_socket_name);
+            auto wl_state = virtual_display::create_wayland_display(ready.wayland_plugin, ready.wayland_socket_name, ready.pipeline);
             // Set the wayland display
             session->wayland_display->store(wl_state);
 

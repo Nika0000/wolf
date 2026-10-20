@@ -21,6 +21,7 @@ using namespace wolf::core;
 struct GstBusData {
   std::shared_ptr<boost::promise<WaylandDisplayReady>> on_ready;
   gst_element_ptr wayland_plugin;
+  gst_element_ptr pipeline;
 };
 
 gboolean structure_each(GQuark field_id, const GValue *value, gpointer user_data) {
@@ -36,7 +37,9 @@ gboolean structure_each(GQuark field_id, const GValue *value, gpointer user_data
     logs::log(logs::info, "Wayland display ready, listening on: {}", value_str);
     auto bus_data = static_cast<GstBusData *>(user_data);
     bus_data->on_ready->set_value(
-        WaylandDisplayReady{.wayland_socket_name = value_str, .wayland_plugin = bus_data->wayland_plugin});
+        WaylandDisplayReady{.wayland_socket_name = value_str,
+                            .wayland_plugin = bus_data->wayland_plugin,
+                            .pipeline = bus_data->pipeline});
   }
 
   return TRUE;
@@ -109,12 +112,22 @@ void start_video_producer(const std::string &session_id,
       std::make_shared<GstBusData>(GstBusData{.on_ready = std::move(on_ready), .wayland_plugin = nullptr});
   std::shared_ptr<NeedContextData> ctx_data_ptr =
       std::make_shared<NeedContextData>(NeedContextData{.device_path = render_node, .gst_context = video_context});
-  run_pipeline(pipeline, [=](auto pipeline) {
+  // NOTE: bus_data_ptr and ctx_data_ptr are intentionally captured by the inner handlers below
+  // (rather than relying on the outer `[=]` capture). The handlers are destroyed inside
+  // run_pipeline before the pipeline shared_ptr, ensuring that the wayland_plugin GstElement
+  // reference held by bus_data_ptr is released BEFORE the parent pipeline is finalized.
+  // Releasing it after pipeline finalize triggers a use-after-free inside the wayland source
+  // element's finalize callback (gst_structure_free -> g_value_unset -> g_object_unref crash).
+  run_pipeline(pipeline, [session_id, event_bus, bus_data_ptr, ctx_data_ptr](auto pipeline) {
     logs::log(logs::debug, "Setting up waylanddisplaysrc");
 
     auto wayland_plugin_el = gst_bin_get_by_name(GST_BIN(pipeline.get()), "wolf_wayland_source");
     auto wayland_plugin_ptr = gst_element_ptr(wayland_plugin_el, ::gst_object_unref);
     bus_data_ptr->wayland_plugin.swap(wayland_plugin_ptr);
+    // Keep a reference to the pipeline alongside the wayland_plugin so external holders of
+    // wayland_plugin (e.g. WaylandState) can keep the pipeline alive for as long as they need
+    // the element. See WaylandDisplayReady::pipeline for details.
+    bus_data_ptr->pipeline = pipeline;
 
     auto bus = gst_pipeline_get_bus(GST_PIPELINE(pipeline.get()));
     g_signal_connect(bus, "message::application", G_CALLBACK(application_message_handler), bus_data_ptr.get());
@@ -122,7 +135,7 @@ void start_video_producer(const std::string &session_id,
     gst_object_unref(bus);
 
     auto stop_handler = event_bus->register_handler<immer::box<events::StopStreamEvent>>(
-        [session_id, pipeline](const immer::box<events::StopStreamEvent> &ev) {
+        [session_id, pipeline, bus_data_ptr, ctx_data_ptr](const immer::box<events::StopStreamEvent> &ev) {
           if (ev->session_id == session_id) {
             logs::log(logs::debug, "[GSTREAMER] Stopping video producer: {}", session_id);
             gst_element_send_event(pipeline.get(), gst_event_new_eos());
@@ -130,7 +143,7 @@ void start_video_producer(const std::string &session_id,
         });
 
     auto stop_lobby_handler = event_bus->register_handler<immer::box<events::StopLobbyEvent>>(
-        [session_id, pipeline](const immer::box<events::StopLobbyEvent> &ev) {
+        [session_id, pipeline, bus_data_ptr, ctx_data_ptr](const immer::box<events::StopLobbyEvent> &ev) {
           if (ev->lobby_id == session_id) {
             logs::log(logs::debug, "[GSTREAMER] Stopping video producer: {}", session_id);
             gst_element_send_event(pipeline.get(), gst_event_new_eos());
