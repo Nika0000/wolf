@@ -19,10 +19,15 @@
 #include <immer/vector.hpp>
 #include <moonlight/control.hpp>
 #include <moonlight/data-structures.hpp>
+#include <moonlight/webrtc.hpp>
 #include <rfl.hpp>
 #include <rfl/json.hpp>
 #include <state/serialised_config.hpp>
 #include <string_view>
+
+namespace streaming::webrtc {
+class Peer;
+}
 
 namespace wolf::core::events {
 
@@ -77,6 +82,15 @@ struct App {
   bool start_virtual_compositor;
   bool start_audio_server;
   std::shared_ptr<Runner> runner;
+
+  /**
+   * Complete pipelines for browser (WebRTC) sessions, they end in `wolf_webrtc.` and are empty when the codec
+   * is not available. The `webrtcbin name=wolf_webrtc` element is added by the WebRTC streaming code.
+   */
+  std::string h264_webrtc_gst_pipeline = "";
+  std::string hevc_webrtc_gst_pipeline = "";
+  std::string av1_webrtc_gst_pipeline = "";
+  std::string opus_webrtc_gst_pipeline = "";
 };
 
 struct Profile {
@@ -296,6 +310,40 @@ struct AudioSession {
   wolf::core::audio::AudioMode audio_mode;
 };
 
+/**
+ * ICE settings for browser (WebRTC) sessions, applied to webrtcbin's ICE agent
+ */
+struct WebRTCIceConfig {
+  std::string stun_server; ///< "stun://host:port", empty for none
+  std::string turn_server; ///< "turn://user:pass@host:port", empty for none
+  std::optional<unsigned> udp_port_min; ///< restrict the ICE UDP ports, needs both bounds
+  std::optional<unsigned> udp_port_max;
+  std::optional<std::string> nat_1to1_ip; ///< advertised in addition to the local host candidates
+};
+
+/**
+ * Starts the WebRTC consumer of an existing StreamSession (see `transport`), there's no RTSP handshake nor RTP ping.
+ * The offer has already been parsed (stream parameters and codec/payload types), `answer` is resolved with the
+ * complete answer SDP or std::nullopt when the negotiation failed.
+ */
+struct WebRTCSession {
+  std::string session_id;
+  /**
+   * The interpipe source to listen to for this session, see VideoSession::producer_id
+   */
+  std::string producer_id;
+
+  std::string offer_sdp;
+  moonlight::webrtc::OfferParams offer; ///< resolution, fps, bitrate, ...
+  moonlight::webrtc::MediaSelection media;
+  std::string app_name;
+  WebRTCIceConfig ice;
+
+  /** Created by the signaling endpoint so that it can add client ICE candidates while the pipeline runs */
+  rfl::Skip<std::shared_ptr<streaming::webrtc::Peer>> peer;
+  rfl::Skip<std::shared_ptr<boost::promise<std::optional<std::string>>>> answer;
+};
+
 struct IDRRequestEvent {
   // A unique ID that identifies this session
   std::string session_id;
@@ -373,6 +421,7 @@ using EventBusHandlers = dp::handler_registration<immer::box<PlugDeviceEvent>,
                                                   immer::box<StreamSession>,
                                                   immer::box<VideoSession>,
                                                   immer::box<AudioSession>,
+                                                  immer::box<WebRTCSession>,
                                                   immer::box<IDRRequestEvent>,
                                                   immer::box<PauseStreamEvent>,
                                                   immer::box<ResumeStreamEvent>,
@@ -396,6 +445,7 @@ using EventBusType = dp::event_bus<immer::box<PlugDeviceEvent>,
                                    immer::box<StreamSession>,
                                    immer::box<VideoSession>,
                                    immer::box<AudioSession>,
+                                   immer::box<WebRTCSession>,
                                    immer::box<IDRRequestEvent>,
                                    immer::box<PauseStreamEvent>,
                                    immer::box<ResumeStreamEvent>,
@@ -419,6 +469,7 @@ using EventsVariant = std::variant<immer::box<PlugDeviceEvent>,
                                    immer::box<StreamSession>,
                                    immer::box<VideoSession>,
                                    immer::box<AudioSession>,
+                                   immer::box<WebRTCSession>,
                                    immer::box<IDRRequestEvent>,
                                    immer::box<PauseStreamEvent>,
                                    immer::box<ResumeStreamEvent>,
@@ -436,6 +487,14 @@ using EventsVariant = std::variant<immer::box<PlugDeviceEvent>,
                                    immer::box<SwitchStreamProducerEvents>,
                                    immer::box<DockerContainerCreated>,
                                    immer::box<DockerContainerStopped>>;
+
+/**
+ * How a StreamSession reaches its client
+ */
+enum class SessionTransport {
+  MOONLIGHT, ///< RTSP + ENet + RTP, started by the RTSP handshake
+  WEBRTC     ///< Browser session, started by a WebRTCSession event
+};
 
 /**
  * A StreamSession is created when a Moonlight user call `launch`
@@ -519,6 +578,8 @@ struct StreamSession {
    * Shared so the lobby handler can update it after StreamSession is copied.
    */
   std::shared_ptr<immer::atom<std::string>> producer_id = std::make_shared<immer::atom<std::string>>("");
+
+  SessionTransport transport = SessionTransport::MOONLIGHT;
 };
 
 } // namespace wolf::core::events

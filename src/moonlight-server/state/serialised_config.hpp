@@ -38,6 +38,8 @@ struct PairedClient {
   std::string client_cert;
   std::string app_state_folder;
   ClientSettings settings = {};
+  /* Browser (WebRTC) clients: hex SHA-256 of their bearer token, `client_cert` is empty for them */
+  std::optional<std::string> web_token_hash = std::nullopt;
 };
 
 struct GstEncoderDefault {
@@ -70,9 +72,21 @@ struct GstAudioCfg {
   std::string default_sink;
 };
 
+/**
+ * Optional overrides for the browser (WebRTC) pipelines, each falls back to a built-in default.
+ * Placeholders: {video_pt}, {audio_pt} in addition to the usual session ones.
+ */
+struct GstWebRTCCfg {
+  std::optional<std::string> h264_video_sink;
+  std::optional<std::string> hevc_video_sink;
+  std::optional<std::string> av1_video_sink;
+  std::optional<std::string> audio_pipeline;
+};
+
 struct GstreamerSettings {
   GstVideoCfg video;
   GstAudioCfg audio;
+  std::optional<GstWebRTCCfg> webrtc;
 };
 
 struct AppCMD {

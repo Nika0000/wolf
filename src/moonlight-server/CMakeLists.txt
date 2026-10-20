@@ -115,6 +115,17 @@ FetchContent_MakeAvailable(cpptrace)
 find_package(Threads REQUIRED)
 find_package(OpenSSL REQUIRED)
 
+if (WOLF_WEBRTC)
+    pkg_check_modules(GSTWEBRTC IMPORTED_TARGET gstreamer-webrtc-1.0 gstreamer-sdp-1.0 gstreamer-rtp-1.0)
+    if (GSTWEBRTC_FOUND)
+        message(STATUS "Native WebRTC streaming enabled")
+        target_link_libraries(wolf_runner PUBLIC PkgConfig::GSTWEBRTC)
+        target_compile_definitions(wolf_runner PUBLIC WOLF_WEBRTC_ENABLED=1)
+    else ()
+        message(WARNING "Missing gstreamer-webrtc-1.0, gstreamer-sdp-1.0 or gstreamer-rtp-1.0, native WebRTC streaming is disabled.")
+    endif ()
+endif ()
+
 include_directories(${Boost_INCLUDE_DIRS})
 
 target_link_libraries(
@@ -143,6 +154,7 @@ file(GLOB SRC_LIST SRCS
         sessions/*.cpp
         state/*.cpp
         streaming/*.cpp
+        webrtc/*.cpp
         introspect/*.cpp)
 
 if (UNIX AND NOT APPLE)

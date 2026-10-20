@@ -21,6 +21,8 @@
 #include <sessions/handlers.hpp>
 #include <state/config.hpp>
 #include <streaming/streaming.hpp>
+#include <streaming/webrtc.hpp>
+#include <webrtc/server.hpp>
 #include <vector>
 
 namespace ba = boost::asio;
@@ -199,6 +201,19 @@ void run() {
     HttpsServer server = HttpsServer(p_cert_file, p_key_file);
     HTTPServers::startServer(&server, local_state, state::get_port(state::HTTPS_PORT));
   }).detach();
+
+  // Browser (WebRTC) signaling, separate from the Moonlight servers
+  auto webrtc_settings = wolf::webrtc::load_settings([](const char *name) -> std::optional<std::string> {
+    auto value = utils::get_env(name);
+    return value ? std::optional<std::string>(value) : std::nullopt;
+  });
+  if (webrtc_settings.enabled && streaming::webrtc::is_available()) {
+    std::thread([local_state, webrtc_settings, p_key_file, p_cert_file]() {
+      wolf::webrtc::run_server(local_state, webrtc_settings, p_cert_file, p_key_file);
+    }).detach();
+  } else {
+    logs::log(logs::info, "WebRTC streaming is disabled or not available");
+  }
 
   // RTSP
   std::thread([sessions = local_state->running_sessions]() {

@@ -10,6 +10,7 @@ compile_commands.json
 CTestTestfile.cmake
 _deps
 build
+build-nowebrtc
 .vscode
 .cache
 .idea
@@ -24,3 +25,8 @@ build/
 .lsp
 
 graphify-out/
+
+# Machine-local Claude permissions and session checkpoints
+.claude/settings.local.json
+.claude/state/
+.claude/hooks/__pycache__/

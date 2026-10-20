@@ -45,6 +45,9 @@ inline std::optional<PairedClient> get_client_via_ssl(const Config &cfg, x509::x
       paired_clients->begin(),
       paired_clients->end(),
       [&client_cert](const immer::box<PairedClient> &pair_client) {
+        if (pair_client->client_cert.empty()) { // browser clients are authenticated via their token
+          return false;
+        }
         auto paired_cert = x509::cert_from_string(pair_client->client_cert);
         auto verification_error = x509::verification_error(paired_cert, client_cert);
         if (verification_error) {
@@ -72,7 +75,44 @@ inline std::optional<PairedClient> get_client_via_ssl(const Config &cfg, const s
  * Returns the client ID for a given client
  */
 inline std::size_t get_client_id(const PairedClient &current_client) {
+  if (current_client.web_token_hash && !current_client.web_token_hash->empty()) {
+    return std::hash<std::string>{}(*current_client.web_token_hash);
+  }
   return std::hash<std::string>{}(current_client.client_cert);
+}
+
+/**
+ * @return the hex SHA-256 of a browser bearer token, the only form in which Wolf stores it
+ */
+inline std::string hash_web_token(std::string_view token) {
+  return crypto::sha256(token);
+}
+
+/**
+ * @return a new random bearer token (32 random bytes, hex encoded)
+ */
+inline std::string generate_web_token() {
+  return crypto::str_to_hex(crypto::random(32));
+}
+
+/**
+ * Returns the browser client that was issued `token`, if any
+ */
+inline std::optional<PairedClient> get_client_via_token(const Config &cfg, std::string_view token) {
+  if (token.empty()) {
+    return std::nullopt;
+  }
+  auto token_hash = hash_web_token(token);
+  auto paired_clients = cfg.paired_clients->load();
+  auto search_result = std::find_if(paired_clients->begin(),
+                                    paired_clients->end(),
+                                    [&token_hash](const immer::box<PairedClient> &pair_client) {
+                                      return pair_client->web_token_hash && *pair_client->web_token_hash == token_hash;
+                                    });
+  if (search_result != paired_clients->end()) {
+    return **search_result;
+  }
+  return std::nullopt;
 }
 
 /**

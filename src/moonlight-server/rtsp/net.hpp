@@ -62,6 +62,9 @@ public:
       host_option = host->second;
     }
     for (const events::StreamSession &session : sessions) {
+      if (session.transport != events::SessionTransport::MOONLIGHT) {
+        continue;
+      }
       if (session.rtsp_fake_ip == packet.request.uri.ip || host_option == session.rtsp_fake_ip) {
         logs::log(logs::debug, "[RTSP] found session by matching payload: {}", session.rtsp_fake_ip);
         return session;

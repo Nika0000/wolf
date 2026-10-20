@@ -126,6 +126,19 @@ std::string generate_app_id(const BaseApp &app) {
   return std::to_string(abs((int32_t)hash));
 }
 
+/* Browser (WebRTC) sinks: payload the encoded stream and hand it to the `wolf_webrtc` webrtcbin element */
+static const std::string DEFAULT_WEBRTC_H264_SINK =
+    "h264parse ! video/x-h264, stream-format=byte-stream, alignment=au !\n"
+    "rtph264pay pt={video_pt} config-interval=-1 aggregate-mode=zero-latency mtu=1200 ! wolf_webrtc.";
+static const std::string DEFAULT_WEBRTC_HEVC_SINK =
+    "h265parse ! video/x-h265, stream-format=byte-stream, alignment=au !\n"
+    "rtph265pay pt={video_pt} config-interval=-1 aggregate-mode=zero-latency mtu=1200 ! wolf_webrtc.";
+static const std::string DEFAULT_WEBRTC_AV1_SINK =
+    "av1parse ! rtpav1pay pt={video_pt} aggregate-mode=zero-latency mtu=1200 ! wolf_webrtc.";
+static const std::string DEFAULT_WEBRTC_AUDIO_PIPELINE =
+    "audioconvert ! audioresample ! audio/x-raw, rate=48000, channels=2 !\n"
+    "opusenc bitrate=96000 frame-size=10 inband-fec=true ! rtpopuspay pt={audio_pt} ! wolf_webrtc.";
+
 std::shared_ptr<immer::atom<immer::vector<immer::box<events::App>>>>
 parse_apps(const std::vector<BaseApp> &apps,
            const std::string &default_app_render_node,
@@ -135,6 +148,7 @@ parse_apps(const std::vector<BaseApp> &apps,
            const std::string &hevc_video_params,
            const std::string &av1_video_params,
            const BaseAppAudioOverride &default_audio_settings,
+           const GstWebRTCCfg &webrtc_settings,
            SessionsAtoms running_sessions,
            const std::shared_ptr<events::EventBusType> &ev_bus) {
 
@@ -185,6 +199,36 @@ parse_apps(const std::vector<BaseApp> &apps,
             app_audio_settings.opus_encoder.value_or(default_audio_settings.opus_encoder.value()),
             app_audio_settings.sink.value_or(default_audio_settings.sink.value()));
 
+        /* Same source, video params and encoder as the Moonlight pipelines, only the sink differs */
+        auto webrtc_video_pipeline = [&](bool available, const std::string &params, const std::string &encoder,
+                                         const std::string &sink) -> std::string {
+          return available ? fmt::format("{} !\n{} !\n{} !\n{}",
+                                         app_video_settings.source.value_or(default_video_settings.source.value()),
+                                         app_video_settings.video_params.value_or(params),
+                                         encoder,
+                                         sink)
+                           : "";
+        };
+        auto h264_webrtc_gst_pipeline =
+            webrtc_video_pipeline(true,
+                                  h264_video_params,
+                                  app_video_settings.h264_encoder.value_or(default_video_settings.h264_encoder.value()),
+                                  webrtc_settings.h264_video_sink.value_or(DEFAULT_WEBRTC_H264_SINK));
+        auto hevc_webrtc_gst_pipeline = webrtc_video_pipeline(
+            default_video_settings.hevc_encoder.has_value(),
+            hevc_video_params,
+            app_video_settings.hevc_encoder.value_or(default_video_settings.hevc_encoder.value_or("")),
+            webrtc_settings.hevc_video_sink.value_or(DEFAULT_WEBRTC_HEVC_SINK));
+        auto av1_webrtc_gst_pipeline = webrtc_video_pipeline(
+            default_video_settings.av1_encoder.has_value(),
+            av1_video_params,
+            app_video_settings.av1_encoder.value_or(default_video_settings.av1_encoder.value_or("")),
+            webrtc_settings.av1_video_sink.value_or(DEFAULT_WEBRTC_AV1_SINK));
+        auto opus_webrtc_gst_pipeline =
+            fmt::format("{} !\n{}",
+                        app_audio_settings.source.value_or(default_audio_settings.source.value()),
+                        webrtc_settings.audio_pipeline.value_or(DEFAULT_WEBRTC_AUDIO_PIPELINE));
+
         return immer::box<events::App>{
             events::App{.base = {.title = app.title,
                                  .id = generate_app_id(app),
@@ -199,7 +243,11 @@ parse_apps(const std::vector<BaseApp> &apps,
                         .opus_gst_pipeline = opus_gst_pipeline,
                         .start_virtual_compositor = app.start_virtual_compositor.value_or(true),
                         .start_audio_server = app.start_audio_server.value_or(true),
-                        .runner = get_runner(app.runner, ev_bus)}};
+                        .runner = get_runner(app.runner, ev_bus),
+                        .h264_webrtc_gst_pipeline = h264_webrtc_gst_pipeline,
+                        .hevc_webrtc_gst_pipeline = hevc_webrtc_gst_pipeline,
+                        .av1_webrtc_gst_pipeline = av1_webrtc_gst_pipeline,
+                        .opus_webrtc_gst_pipeline = opus_webrtc_gst_pipeline}};
       }) |                                                  //
       ranges::to<immer::vector<immer::box<events::App>>>(); //
 
@@ -292,6 +340,8 @@ Config load_or_default(const std::string &source,
                                                  .audio_params = default_gst_audio_settings.default_audio_params,
                                                  .opus_encoder = default_gst_audio_settings.default_opus_encoder,
                                                  .sink = default_gst_audio_settings.default_sink};
+
+  auto webrtc_settings = cfg.gstreamer.webrtc.value_or(GstWebRTCCfg{});
 
   auto video_encoder = encoder_type(*h264_encoder);
   if (use_zero_copy) {
@@ -388,6 +438,7 @@ Config load_or_default(const std::string &source,
                                                               hevc_video_params,
                                                               av1_video_params,
                                                               default_base_audio,
+                                                              webrtc_settings,
                                                               running_sessions,
                                                               ev_bus)};
                   }) |
@@ -409,7 +460,7 @@ void pair(const Config &cfg, const PairedClient &client) {
     // Removing the client if already present (see: https://github.com/games-on-whales/wolf/issues/211)
     auto filtered_clients = paired_clients                                               //
                             | ranges::views::filter([&client](auto paired_client) {      //
-                                return paired_client->client_cert != client.client_cert; //
+                                return get_client_id(*paired_client) != get_client_id(client); //
                               })                                                         //
                             | ranges::to<PairedClientList>();                            //
     return filtered_clients.push_back(client);
@@ -426,7 +477,7 @@ void unpair(const Config &cfg, const PairedClient &client) {
   cfg.paired_clients->update([&client](const PairedClientList &paired_clients) {
     return paired_clients                                               //
            | ranges::views::filter([&client](auto paired_client) {      //
-               return paired_client->client_cert != client.client_cert; //
+               return get_client_id(*paired_client) != get_client_id(client); //
              })                                                         //
            | ranges::to<PairedClientList>();                            //
   });
@@ -435,7 +486,7 @@ void unpair(const Config &cfg, const PairedClient &client) {
   auto tml = rfl::toml::load<WolfConfig, rfl::DefaultIfMissing>(cfg.config_source).value();
   tml.paired_clients.erase(std::remove_if(tml.paired_clients.begin(),
                                           tml.paired_clients.end(),
-                                          [&client](const auto &v) { return v.client_cert == client.client_cert; }),
+                                          [&client](const auto &v) { return get_client_id(v) == get_client_id(client); }),
                            tml.paired_clients.end());
   rfl::toml::save(cfg.config_source, tml);
 }

@@ -48,6 +48,26 @@ inline std::optional<events::StreamSession> get_session_by_client(const immer::v
   }
 }
 
+/**
+ * Resolves the bearer token of a WebRTC session created through the API (`transport: webrtc`).
+ * Those sessions have no paired client: the token hash is the identity of their dummy client.
+ *
+ * @return that dummy client, only if a running WebRTC session belongs to it
+ */
+inline std::optional<wolf::config::PairedClient> get_client_via_session_token(
+    const immer::vector<events::StreamSession> &sessions,
+    std::string_view token) {
+  if (token.empty()) {
+    return std::nullopt;
+  }
+  auto client = wolf::config::PairedClient{.web_token_hash = hash_web_token(token)};
+  auto session = get_session_by_client(sessions, client);
+  if (session && session->transport == events::SessionTransport::WEBRTC) {
+    return client;
+  }
+  return std::nullopt;
+}
+
 inline std::optional<events::Lobby> get_lobby_by_id(const immer::vector<events::Lobby> &lobbies,
                                                     std::string_view lobby_id) {
   auto results = lobbies |                                                                                      //
@@ -85,7 +105,9 @@ inline std::shared_ptr<events::StreamSession> create_stream_session(immer::box<s
                                                                     const moonlight::DisplayMode &display_mode,
                                                                     int audio_channel_count,
                                                                     const std::string &aes_key,
-                                                                    const std::string &aes_iv) {
+                                                                    const std::string &aes_iv,
+                                                                    events::SessionTransport transport =
+                                                                        events::SessionTransport::MOONLIGHT) {
   auto full_path = std::filesystem::path(state->host->local_base_state_folder) / current_client.app_state_folder /
                    run_app.base.title;
   logs::log(logs::debug, "Host app state folder: {}, creating paths", full_path.string());
@@ -128,7 +150,8 @@ inline std::shared_ptr<events::StreamSession> create_stream_session(immer::box<s
       .client_id = get_client_id(current_client),
       .video_stream_port = static_cast<unsigned short>(get_port(VIDEO_PING_PORT)),
       .audio_stream_port = static_cast<unsigned short>(get_port(AUDIO_PING_PORT)),
-      .control_stream_port = static_cast<unsigned short>(get_port(CONTROL_PORT))};
+      .control_stream_port = static_cast<unsigned short>(get_port(CONTROL_PORT)),
+      .transport = transport};
 
   auto sess = std::make_shared<events::StreamSession>(session);
   // Initialize producer_id to session_id (updated to lobby ID when joining a lobby)

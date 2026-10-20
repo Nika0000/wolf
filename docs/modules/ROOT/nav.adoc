@@ -5,6 +5,7 @@
 ** xref:user:troubleshooting.adoc[]
 ** xref:user:environment-considerations.adoc[]
 ** xref:user:gstreamer.adoc[]
+** xref:user:webrtc.adoc[]
 
 ** xref:apps:index.adoc[]
 *** xref:apps:steam.adoc[]
@@ -14,6 +15,7 @@
 * Developer guide
 ** xref:dev:how-it-works.adoc[]
 ** xref:dev:lobbies.adoc[]
+** xref:dev:webrtc.adoc[]
 ** xref:dev:manual_build.adoc[]
 ** xref:dev:api.adoc[]
 ** xref:dev:code-structure.adoc[]

@@ -19,6 +19,7 @@ RUN apt-get update -y && \
     libwayland-dev libwayland-server0 libinput-dev libxkbcommon-dev libgbm-dev \
     libcurl4-openssl-dev \
     libssl-dev \
+    libnice-dev \
     libevdev-dev \
     libpulse-dev \
     libunwind-dev \
@@ -80,6 +81,8 @@ RUN apt-get update -y && \
     apt-get install -y --no-install-recommends \
     ca-certificates \
     libssl3 \
+    libnice10 \
+    libsrtp2-1 \
     libicu76 \
     libevdev2 \
     libudev1 \

@@ -2,9 +2,13 @@
 
 #include <control/control.hpp>
 #include <events/events.hpp>
+#include <functional>
 #include <moonlight/control.hpp>
 
 namespace control {
+
+/// Sends a plaintext control packet back to the client over the active transport
+using ControlFeedbackFn = std::function<void(std::string_view plaintext)>;
 
 using namespace moonlight::control::pkts;
 using namespace wolf::core;
@@ -13,7 +17,7 @@ using namespace wolf::core;
  * Side effect: session devices might be updated when hotplugging
  */
 void handle_input(events::StreamSession &session,
-                  immer::box<std::shared_ptr<ENetPeer>> connected_client,
+                  ControlFeedbackFn send_feedback,
                   INPUT_PKT *pkt);
 
 void mouse_move_rel(const MOUSE_MOVE_REL_PACKET &pkt, events::StreamSession &session);
@@ -36,11 +40,11 @@ void pen(const PEN_PACKET &pkt, events::StreamSession &session);
 
 void controller_arrival(const CONTROLLER_ARRIVAL_PACKET &pkt,
                         events::StreamSession &session,
-                        immer::box<std::shared_ptr<ENetPeer>> connected_client);
+                        ControlFeedbackFn send_feedback);
 
 void controller_multi(const CONTROLLER_MULTI_PACKET &pkt,
                       events::StreamSession &session,
-                      immer::box<std::shared_ptr<ENetPeer>> connected_client);
+                      ControlFeedbackFn send_feedback);
 
 void controller_touch(const CONTROLLER_TOUCH_PACKET &pkt, events::StreamSession &session);
 

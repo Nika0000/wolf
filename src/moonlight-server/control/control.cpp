@@ -101,7 +101,7 @@ std::optional<events::StreamSession> get_current_session(const enet_clients_map 
   if (enet_event.type == ENET_EVENT_TYPE_CONNECT) {
     // A new connection, we should check if there's a session that matches the current client
     for (const StreamSession &session : *running_sessions->load()) {
-      if (session.enet_secret_payload == enet_event.data) {
+      if (session.transport == SessionTransport::MOONLIGHT && session.enet_secret_payload == enet_event.data) {
         return session;
       }
     }
@@ -109,7 +109,7 @@ std::optional<events::StreamSession> get_current_session(const enet_clients_map 
               "[ENET] Unable to find a session that matches the client secret {}, matching by IP",
               enet_event.data);
     for (const StreamSession &session : *running_sessions->load()) {
-      if (session.ip == client_ip) {
+      if (session.transport == SessionTransport::MOONLIGHT && session.ip == client_ip) {
         return session;
       }
     }
@@ -230,7 +230,11 @@ void run_control(int port,
                     immer::box<PauseStreamEvent>(PauseStreamEvent{.session_id = client_session->session_id}));
               } else if (sub_type == INPUT_DATA) {
                 immer::box<std::shared_ptr<ENetPeer>> enet_client = {to_shared_ptr(event.peer)};
-                handle_input(client_session.value(), enet_client, (INPUT_PKT *)decrypted.data());
+                ControlFeedbackFn send_feedback = [enet_client, aes_key = client_session->aes_key](
+                                                      std::string_view plaintext) {
+                  encrypt_and_send(plaintext, aes_key, enet_client);
+                };
+                handle_input(client_session.value(), send_feedback, (INPUT_PKT *)decrypted.data());
               } else if (sub_type == IDR_FRAME) {
                 auto ev = IDRRequestEvent{.session_id = client_session->session_id};
                 event_bus->fire_event(immer::box<IDRRequestEvent>{ev});

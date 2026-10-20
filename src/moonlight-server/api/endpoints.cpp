@@ -279,10 +279,30 @@ void UnixSocketServer::endpoint_StreamSessionCreate(const HTTPRequest &req, std:
       .start_virtual_compositor = ss.start_virtual_compositor.get().value_or(true),
       .start_audio_server = ss.start_audio_server.get().value_or(true),
 
-      .runner = runner};
+      .runner = runner,
+
+      .h264_webrtc_gst_pipeline = sample_app->h264_webrtc_gst_pipeline,
+      .hevc_webrtc_gst_pipeline = sample_app->hevc_webrtc_gst_pipeline,
+      .av1_webrtc_gst_pipeline = sample_app->av1_webrtc_gst_pipeline,
+      .opus_webrtc_gst_pipeline = sample_app->opus_webrtc_gst_pipeline};
+
+  auto transport_name = ss.transport.get().value_or("moonlight");
+  if (transport_name != "moonlight" && transport_name != "webrtc") {
+    logs::log(logs::warning, "[API] Invalid transport: {}", transport_name);
+    auto res = GenericErrorResponse{.error = "Invalid transport"};
+    send_http(socket, 500, rfl::json::write(res));
+    return;
+  }
+  auto transport = transport_name == "webrtc" ? events::SessionTransport::WEBRTC : events::SessionTransport::MOONLIGHT;
+  if (transport == events::SessionTransport::WEBRTC && ss.client_id.get()) {
+    auto res = GenericErrorResponse{.error = "A webrtc session is not bound to a paired client"};
+    send_http(socket, 500, rfl::json::write(res));
+    return;
+  }
 
   // Handle client - either provided or create a dummy one
   config::PairedClient choosen_client;
+  std::optional<std::string> webrtc_token;
   if (ss.client_id.get()) {
     auto client = state::get_client_by_id(this->state_->app_state->config, ss.client_id.get().value());
     if (!client) {
@@ -297,6 +317,11 @@ void UnixSocketServer::endpoint_StreamSessionCreate(const HTTPRequest &req, std:
     choosen_client = {.client_cert = "",
                       .app_state_folder = ss.app_state_folder.get().value_or(state::gen_uuid()),
                       .settings = ss.client_settings.get().value_or(config::ClientSettings{})};
+    if (transport == events::SessionTransport::WEBRTC) {
+      // The token is the identity of the browser: only its hash is kept, like for paired browsers
+      webrtc_token = state::generate_web_token();
+      choosen_client.web_token_hash = state::hash_web_token(*webrtc_token);
+    }
   }
 
   // Create the stream session
@@ -311,7 +336,8 @@ void UnixSocketServer::endpoint_StreamSessionCreate(const HTTPRequest &req, std:
                              .av1_supported = state_->app_state->config->support_av1},
       ss.audio_channel_count.value(),
       ss.aes_key.value(),
-      ss.aes_iv.value());
+      ss.aes_iv.value(),
+      transport);
 
   new_session->ip = ss.client_ip.value();
   new_session->rtsp_fake_ip = ss.rtsp_fake_ip.value();
@@ -326,7 +352,8 @@ void UnixSocketServer::endpoint_StreamSessionCreate(const HTTPRequest &req, std:
   // Fire the event
   state_->app_state->event_bus->fire_event(immer::box<events::StreamSession>(*new_session));
 
-  auto res = StreamSessionCreated{.success = true, .session_id = new_session->session_id};
+  auto res =
+      StreamSessionCreated{.success = true, .session_id = new_session->session_id, .webrtc_token = webrtc_token};
   send_http(socket, 200, rfl::json::write(res));
 }
 
@@ -369,7 +396,12 @@ void UnixSocketServer::endpoint_StreamSessionAdd(const HTTPRequest &req, std::sh
           .start_audio_server = ss.start_audio_server.value_or(true),
 
           .runner = std::make_shared<process::RunProcess>(state_->app_state->event_bus,
-                                                          "sh -c \"while :; do echo 'running...'; sleep 10; done\"")};
+                                                          "sh -c \"while :; do echo 'running...'; sleep 10; done\""),
+
+          .h264_webrtc_gst_pipeline = sample_app->h264_webrtc_gst_pipeline,
+          .hevc_webrtc_gst_pipeline = sample_app->hevc_webrtc_gst_pipeline,
+          .av1_webrtc_gst_pipeline = sample_app->av1_webrtc_gst_pipeline,
+          .opus_webrtc_gst_pipeline = sample_app->opus_webrtc_gst_pipeline};
     }
 
     config::PairedClient choosen_client;
@@ -425,7 +457,8 @@ void UnixSocketServer::endpoint_StreamSessionStart(const HTTPRequest &req, std::
   if (start_req) {
     auto sessions = state_->app_state->running_sessions->load();
     const auto &session_id = start_req.value().session_id;
-    if (auto session = state::get_session_by_id(sessions.get(), session_id)) {
+    if (auto session = state::get_session_by_id(sessions.get(), session_id);
+        session && session->transport == events::SessionTransport::MOONLIGHT) {
       auto video_session = start_req.value().video_session;
       video_session.session_id = session_id;
       if (video_session.render_node.empty()) {
@@ -908,7 +941,8 @@ void UnixSocketServer::endpoint_UpdateClientSettings(const HTTPRequest &req, std
           .h_scroll_acceleration = new_settings.h_scroll_acceleration.value_or(current_settings.h_scroll_acceleration),
           .motion_controller_override =
               new_settings.motion_controller_override.value_or(current_settings.motion_controller_override),
-      }};
+      },
+      .web_token_hash = current_client->web_token_hash}; // Immutable as well, it's the identity of browser clients
 
   update_client_settings(this->state_->app_state->config, std::stoull(payload.client_id.value()), merged_client);
 

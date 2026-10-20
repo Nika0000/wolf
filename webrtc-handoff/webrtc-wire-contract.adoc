@@ -1,0 +1,479 @@
+= Native WebRTC streaming (wire contract)
+
+Wolf's browser transport is wire-compatible with the streaming client of
+https://github.com/MrCreativ3001/moonlight-web-stream[moonlight-web-stream] (`web/stream/**`).
+This page pins that contract. Deployment, ops and validation are completed in phase 7 of
+`docs/plans/webrtc-native-streaming.md`. Browser UI, the launcher API and cookie authentication are
+*out of scope* here; signaling uses `Authorization: Bearer <token>`.
+
+== Pinned references
+
+[cols="2,3"]
+|===
+|Item |Pin
+
+|Rust crate
+|https://github.com/MrCreativ3001/moonlight-common-rust/tree/bf323482e9a2b01c332661d902b7189f70ab5ce8[MrCreativ3001/moonlight-common-rust @ `bf323482e9a2b01c332661d902b7189f70ab5ce8`] (the `rev` in `moonlight-web-stream/Cargo.toml`)
+
+|SDP offer
+|`src/webrtc/offer.rs`
+
+|SDP answer
+|`src/webrtc/answer.rs`
+
+|`Link` header
+|`src/webrtc/header.rs`
+
+|Protocol prose
+|`src/webrtc/protocol.md`
+
+|Control packets
+|`src/stream/proto/control/packet.rs` (`ControlPacketConfig::new`, `ControlPacket::serialize/deserialize`), tests in `packet_tests.rs`
+
+|Key bitmap
+|`src/stream/control.rs` (`CompactKeyStates`)
+
+|Server signaling
+|`moonlight-web-stream/src/api/mod.rs:102-108`, `src/api/stream/webrtc/mod.rs`
+
+|Server control channel / key diff
+|`src/api/stream/webrtc/control.rs`, `src/api/stream/webrtc/stream.rs`
+
+|Codec parsing
+|`src/api/stream/webrtc/video.rs` (offer codec selection)
+
+|Browser client
+|`moonlight-web-stream/web/stream/transport/webrtc.ts`
+|===
+
+Fixture bytes below are copied from the pinned crate's `packet_tests.rs` unless marked _derived_.
+_Derived_ means worked out from the serializer and still needs cross-checking against the crate when phase 2
+turns it into a Catch2 test.
+
+== Signaling
+
+Base path: `/api/host/stream/webrtc` (the upstream server prepends its configured URL path prefix).
+All requests carry `Authorization: Bearer <token>`.
+
+[cols="1,3"]
+|===
+|Method |Behaviour
+
+|`GET`
+|`405 Method Not Allowed`.
+
+|`OPTIONS`
+|`200`, `Accept-Post: application/sdp`, plus one `Link` header per ICE server URL.
+
+|`POST`
+|Body `application/sdp` (offer). Reply `201 Created`, `Content-Type: application/sdp` (answer),
+`Location: <prefix>/api/host/stream/webrtc/{id}` where `{id}` is a numeric (u32) stream id.
+
+|`PATCH /{id}`
+|`Content-Type: application/trickle-ice-sdpfrag`; body is `a=candidate:...` lines separated by `\r\n`.
+Reply `204`. `If-Match: *` (ICE restart) gives `422`. Other content types give `415`.
+
+|`DELETE /{id}`
+|Stops the stream immediately.
+|===
+
+The server does not trickle: it waits for ICE gathering to finish (upstream caps the wait at 4 s) and the answer
+already contains all server candidates. The client trickles its own candidates by `PATCH` (it batches them and
+flushes every 2 s until gathering completes, prefixing each with `a=`).
+
+=== `Link` header grammar
+
+----
+<url>; rel="ice-server"[; username="<quoted>"][; credential="<quoted>"]
+----
+
+One header per URL. Quoted strings escape `\` and `"` with a backslash. Parameter names are case-insensitive.
+Entries without `rel="ice-server"` are ignored by the client. Examples (verified by the crate tests):
+
+----
+<stun:stun.l.google.com:19302>; rel="ice-server"
+<turn:turn.l.google.com:19302>; rel="ice-server"; username="abc"; credential="def"
+----
+
+== SDP extension grammar
+
+All extensions are session-level `a=x-moonlight-*:<value>` attributes. Unknown attributes are ignored.
+Booleans are exactly `0` or `1`; any other value (for example `true`) is a parse error. Integers are decimal `u32`.
+
+=== Offer (client to server)
+
+[cols="3,1,1,3"]
+|===
+|Attribute |Required |Default |Value
+
+|`x-moonlight-app-id`
+|yes
+|-
+|`u32`. Maps to the Wolf app id.
+
+|`x-moonlight-mode`
+|yes
+|-
+|`<width>x<height>x<fps>`, for example `1920x1080x60`. All three parts are required.
+
+|`x-moonlight-bitrate`
+|yes
+|-
+|`u32`, kbit/s.
+
+|`x-moonlight-hdr`
+|no
+|`0`
+|`0`/`1`.
+
+|`x-moonlight-local-audio-play-mode`
+|no
+|`1`
+|`0`/`1`. Play audio locally in addition to the stream.
+
+|`x-moonlight-preferred-codec`
+|no
+|absent
+|`u32` bitmask of Moonlight `VIDEO_FORMAT_*` values (see below).
+
+|`x-moonlight-preferred-audio`
+|no
+|absent
+|`u32`.
+
+|`x-moonlight-host-id`
+|no
+|absent
+|`u32`. Wolf has a single host, so this maps to a fixed host and is otherwise ignored.
+|===
+
+`x-moonlight-preferred-codec` bits (`moonlight-common-c` `VIDEO_FORMAT_*`, mirrored in the crate's
+`VideoFormats`): `H264=0x0001`, `H264_HIGH8_444=0x0004`, `H265=0x0100`, `H265_MAIN10=0x0200`,
+`H265_REXT8_444=0x0400`, `H265_REXT10_444=0x0800`, `AV1_MAIN8=0x1000`, `AV1_MAIN10=0x2000`,
+`AV1_HIGH8_444=0x4000`, `AV1_HIGH10_444=0x8000`. Unknown bits are retained, not rejected.
+Values verified against the crate's `src/stream/bindings.rs` (`VIDEO_FORMAT_*`).
+
+Parsing stops with an error on a missing required attribute, a malformed `x-moonlight-mode`, or a non-`0`/`1`
+boolean.
+
+=== Answer (server to client)
+
+[cols="2,1,3"]
+|===
+|Attribute |Emitted |Value
+
+|`x-moonlight-app-name`
+|when known
+|App title, free text to end of line.
+
+|`x-moonlight-microphone`
+|only when supported (`1`)
+|Wolf does not support microphone passthrough; never emit it.
+|===
+
+The browser does not hand-write these attributes: `webrtc.ts` calls the crate's `webrtcSessionOfferApply(sdp, options)`
+and `webrtcSessionAnswerParse(sdp)` through the uniffi bindings, so the grammar above is exactly what both sides
+use. Attributes are appended at session level after the browser's own attributes.
+
+=== Fixture: offer
+
+----
+a=x-moonlight-app-id:12345
+a=x-moonlight-mode:1920x1080x60
+a=x-moonlight-bitrate:20000
+a=x-moonlight-hdr:1
+----
+
+Decoded: `app_id=12345, width=1920, height=1080, fps=60, bitrate=20000, hdr=true, local_audio_play_mode=true`
+(default), no preferred codec/audio/host id. Source: `offer.rs` test `parse_session`.
+
+Full set (round-trip test `serialize_roundtrip`): `app_id=1, 2560x1440x120, bitrate=50000, hdr=1,
+local-audio-play-mode=0, preferred-codec=1 (H264), preferred-audio=2, host-id=42`.
+
+Negative fixtures: empty session (missing attribute), `x-moonlight-hdr:true` (invalid bool).
+
+== Media expectations
+
+Offer: the browser adds `recvonly` video and audio transceivers plus a dummy data channel (`dummy`) so the
+answerer knows data channels are accepted.
+
+[cols="1,3"]
+|===
+|Stream |Expectation
+
+|Video
+|H264, H265 or AV1, reusing the browser's offered payload types (read from `a=rtpmap` / `a=fmtp`).
+
+H264 entries without `packetization-mode=1` are skipped. `profile-level-id` starting `64` is High (`H264`),
+starting `f4` is High 4:4:4 (`H264_HIGH8_444`). H265 `profile-id=1` is Main, `2` is Main10. AV1 `profile=1`
+is Main8, `2` is High8_444.
+
+|Audio
+|Opus, 48 kHz, 2 channels, `minptime=10;useinbandfec=1`, `nack` feedback. Upstream registers PT 111; Wolf reads
+the offer's payload type instead.
+
+|Playout delay
+|RTP header extension `http://www.webrtc.org/experiments/rtp-hdrext/playout-delay` with min = max = 0, on audio
+and video.
+
+|FlexFEC
+|Optional `flexfec-03`, PT 49, clock 90000, `repair-window=10000000`, 1 FEC packet per 5 media packets (20%).
+
+|HDR
+|Upstream registers the colour-space header extension but does not send it; Wolf matches that. HDR is signalled
+by the `HdrMode` control packet.
+
+|Client latency hints
+|Browser sets `jitterBufferTarget = 0` and `playoutDelayHint = 0` on receivers.
+|===
+
+== Data channels
+
+[cols="2,1,3"]
+|===
+|Label |Opened by |Reliability
+
+|`moonlight.control`
+|server
+|Reliable, ordered. Carries all server-to-browser feedback (rumble, `HdrMode`, termination) and is also read for
+client packets.
+
+|`moonlight.control.mouseAbsolute`
+|browser
+|Unordered, `maxRetransmits: 0`.
+
+|`moonlight.control.mouse`
+|browser
+|Unordered, `maxPacketLifeTime: 30` ms.
+
+|`moonlight.control.keysCompact`
+|browser
+|Unordered, `maxRetransmits: 0`. Carries `WebState`.
+
+|`moonlight.control.keys`
+|browser
+|Reliable, ordered. Individual `Keyboard` packets for keys that do not fit the bitmap.
+
+|`moonlight.control.touch`
+|browser
+|Reliable, ordered.
+
+|`moonlight.control.controller`
+|browser
+|Unordered, `maxRetransmits: 0`.
+|===
+
+The server accepts any channel whose label starts with `moonlight.control.` and processes every message from
+all of them identically. Messages are binary; text messages are ignored with a warning. The browser drops
+packets when `bufferedAmount` exceeds its threshold. Server sends wait until the channel leaves `Connecting`.
+
+== Control packet framing
+
+There is no ENet, no AES-GCM and no sequence prefix: the data channel (DTLS) is the transport. Each message is
+exactly one packet, in the layout of the _encrypted-generation 7_ payloads documented in
+xref:protocols:control-specs.adoc[] (the crate calls this `ControlPacketConfig::new(7.0.0.0, encrypted=true)`):
+
+----
+offset size
+0      2    type            u16 little-endian
+2      2    payload length  u16 little-endian (bytes after this field)
+4      n    payload
+----
+
+Type ids used on this transport:
+
+[cols="2,1,1,3"]
+|===
+|Packet |Type |Direction |Notes
+
+|Input data |`0x0206` |client to server |Same bytes as Wolf's `INPUT_PKT` family, see below.
+|Request IDR |`0x0302` |client to server |Payload `00 00`. Wolf's `IDR_FRAME`.
+|Rumble data |`0x010b` |server to client |Wolf's `RUMBLE_DATA`.
+|Termination |`0x0109` |server to client |Wolf's `TERMINATION`.
+|HDR mode |`0x010e` |server to client |Wolf's `HDR_MODE`.
+|Rumble triggers |`0x5500` |server to client |Wolf's `RUMBLE_TRIGGERS`.
+|Motion event |`0x5501` |server to client |Wolf's `MOTION_EVENT`.
+|RGB LED |`0x5502` |server to client |Wolf's `RGB_LED_EVENT`.
+|Adaptive triggers |`0x5503` |server to client |Wolf's `ADAPTIVE_TRIGGER_EVENT`.
+|*WebState* |`0x7001` |client to server |Web extension, see below. Not a Moonlight packet.
+|===
+
+NOTE: In the pinned crate `FrameFec` is also `0x5502` for sunshine-like servers, but the config used here is a
+non-Sunshine `7.0.0.0`, so `0x5502` is only the RGB LED event. Do not treat `0x5502` as FEC on this transport.
+
+=== Client-to-server input (maps directly onto `INPUT_PKT`)
+
+Input packets are byte-identical to Wolf's packed structs in
+`src/moonlight-protocol/moonlight/control.hpp`: `packet_type` (LE `0x0206`), `packet_len` (LE, total size minus
+4), `data_size` (*big-endian* u32, inner size), then `INPUT_TYPE` (LE u32) and the typed body. Therefore the
+existing input handler can consume them unchanged *after* the framing checks in
+`src/moonlight-protocol` (length validation before casting). Verified for the two packets WebState is expanded
+into:
+
+[cols="1,3"]
+|===
+|Mouse button (`MOUSE_BUTTON_PACKET`)
+|`06 02 | 09 00 | 00 00 00 05 | 08 00 00 00 | 01` (press, left). Release uses `09 00 00 00`. Button ids
+`1 left, 2 middle, 3 right, 4 X1, 5 X2`, which Wolf maps to `LEFT, MIDDLE, RIGHT, SIDE, EXTRA`.
+
+|Keyboard (`KEYBOARD_PACKET`)
+|`06 02 | 0e 00 | 00 00 00 0a | 03 00 00 00 | 00 | 41 00 | 02 | 00 00` (down, `VK 0x41`, modifier `CTRL`).
+Release type is `04 00 00 00`. Fields: flags `u8`, key code `i16` LE, modifiers `u8`, zero `u16`.
+|===
+
+Conversions Wolf must apply:
+
+* The browser sends plain Windows VK codes, while Moonlight clients set the high bit (`0x8000`); Wolf masks it off
+  (`keyboard_key`, `& 0x7fff`), so VK codes pass through. `flags` is `0` (the browser never sets
+  `SUNSHINE_NON_NORMALIZED`).
+* Modifier bits are `SHIFT=0x01, CTRL=0x02, ALT=0x04, META=0x08` (Wolf's `KEYBOARD_MODIFIERS`).
+* `WebState` is *not* forwardable: it has to be expanded into `Keyboard` and `MouseButton` packets (below), so
+  that Wolf's per-key modifier handling and mouse-button mapping run unchanged.
+* Touch, pen, controller and mouse move/scroll packets follow Wolf's existing layouts; phase 2 should
+  fixture at least one of each from the crate's `packet_tests.rs` before relying on them.
+
+=== Server-to-client feedback
+
+[cols="1,3"]
+|===
+|Rumble (`0x010b`)
+|Length `10`. Payload: `unused u32 LE`, `controller_number u16 LE`, `low_frequency u16 LE`,
+`high_frequency u16 LE`. _Derived_ example (controller 1, low `0xFFFF`, high `0x8000`):
+`0b 01 | 0a 00 | 00 00 00 00 | 01 00 | ff ff | 00 80`.
+
+|HdrMode (`0x010e`) without metadata
+|`0e 01 | 01 00 | 01` (enabled) or `0e 01 | 01 00 | 00` (disabled). Verified.
+
+|HdrMode with Sunshine metadata
+|Length `27`: `enabled u8`, then display primaries R,G,B (x,y each `u16` LE), white point (x,y),
+`max_display_luminance`, `min_display_luminance`, `max_content_light_level`,
+`max_frame_average_light_level`, `max_full_frame_luminance` (all `u16` LE). Verified by the crate's
+`hdr_mode_sunshine` test (`34000,16000 / 13250,34500 / 7500,3000 / 15635,16450 / 1000, 50, 1000, 400, 600`).
+
+|Termination (`0x0109`)
+|Length `2` (short code, big-endian) or `4` (long code, big-endian). Graceful long code:
+`09 01 | 04 00 | 80 03 00 23`; short code `2`: `09 01 | 02 00 | 00 02`. Verified.
+|===
+
+Per the plan, HDR is only signalled by `HdrMode` (no colour-space extension). Later media work emits `HdrMode`
+once after the data channel opens when the client requested HDR and the encoder is in an HDR mode.
+
+== `WebState` (`0x7001`)
+
+Layout (all verified, `web_state` test):
+
+----
+offset size
+0      2    type   = 01 70           (0x7001, LE)
+2      2    length = 22 00           (34, LE)
+4      2    sequence number          u16 BIG-endian
+6      32   key bitmap               256 bits
+----
+
+Total message size is `38` bytes; the decoder must reject anything shorter (the crate requires
+`payload.len() >= 38`) and may ignore trailing bytes.
+
+Bitmap: bit index `i = vk - 1` for `vk` in `1..=256`; byte `i / 8`, bit `i % 8` (LSB first). VK 0 and codes above
+256 cannot be stored; the browser sends those as reliable `Keyboard` packets on `moonlight.control.keys`.
+Mouse buttons live in the same bitmap as their VK codes: `VK_LBUTTON=0x01`, `VK_RBUTTON=0x02`, `VK_MBUTTON=0x04`,
+`VK_XBUTTON1=0x05`, `VK_XBUTTON2=0x06`.
+
+=== Fixture: `web_state`
+
+Keys `VK_LEFT (0x25)`, `VK_KEY_W (0x57)` and code `256` pressed, sequence number `1`:
+
+----
+01 70 22 00 00 01
+00 00 00 00 10 00 00 00 00 00 40 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 80
+----
+
+Decoded: `sequence_number=1`; pressed set `{0x25, 0x57, 256}` (byte 4 = `0x10` for bit 36, byte 10 = `0x40`
+for bit 86, byte 31 = `0x80` for bit 255).
+
+=== Sequence handling
+
+* The browser starts at `0`, sends, then increments. At `>= 0xFFFE` it resets to `0` and then adds `1`, so after
+  the first packet it sends `1..0xFFFE` and never `0xFFFF` or `0` again.
+* The server drops a packet when `seq <= last && abs_diff(seq, last) < 1000` (stale or duplicate). Anything with
+  a large difference is accepted, which covers wraparound. Initial `last` is `0`.
+  _Edge:_ `last` starts at `0` and the browser's very first packet has `seq = 0`, so upstream drops it. This is
+  harmless in practice (the next send arrives within milliseconds with the full state) but Wolf may choose to accept
+  the first packet unconditionally; the fixture test should pin whichever behaviour is chosen.
+
+=== Diffing into input events
+
+Given `prev` (initially all zero) and `next`:
+
+. `modifiers(next)` is computed from `next` only: `SHIFT` if any of `0x10/0xA0/0xA1`, `CTRL` if any of
+  `0x11/0xA2/0xA3`, `ALT` if any of `0x12/0xA4/0xA5`, `META` if `0x5B` or `0x5C`.
+. For each bit set in `next & ~prev` (ascending VK order): emit a *down* event.
+. For each bit set in `prev & ~next` (ascending VK order): emit an *up* event.
+. If the VK is a mouse button id above, emit `MouseButton` (press/release, button `1,3,2,4,5` mapping:
+  `0x01->1`, `0x04->2`, `0x02->3`, `0x05->4`, `0x06->5`); otherwise emit `Keyboard` with `flags=0`,
+  `key_code=vk`, the modifiers from step 1 and `zero=0`.
+. Replace `prev` with `next`.
+
+Note the order inside a single update is all downs first, then all ups. On an up event the modifiers still come
+from `next`, so releasing `Ctrl` itself reports `modifiers` without `CTRL`.
+
+Expected diffs for the Catch2 test (phase 2):
+
+[cols="2,2,3"]
+|===
+|prev |next |Events
+
+|{}
+|`{0x25, 0x57, 256}`
+|down `0x25`, down `0x57`, down `256` (all `modifiers=0`)
+
+|`{0x25, 0x57, 256}`
+|`{0x57}`
+|up `0x25`, up `256` (`modifiers=0`)
+
+|{}
+|`{0xA2 (LCtrl), 0x41}`
+|down `0x41` (`modifiers=CTRL`), down `0xA2` (`modifiers=CTRL`)
+
+|{}
+|`{0x01}`
+|`MouseButton` press, button `1`
+
+|`{0x01}`
+|{}
+|`MouseButton` release, button `1`
+|===
+
+== Differences between WebRTC and the Moonlight transport
+
+* No RTSP, ENet or `LAUNCH`/`RESUME` flow. A single `POST` carries both the offer and the stream parameters.
+* No encryption layer on the control packets, no sequence number prefix, no FEC on control data.
+* Input is delivered over several data channels, some unreliable and unordered, so inputs may be reordered or
+  dropped. Wolf must treat each message independently.
+* `WebState` is a Wolf-side concept only; it never reaches the Moonlight input path as itself.
+
+== Session lifecycle in Wolf
+
+. An authenticated `POST` resolves the app, creates the `StreamSession` (or resumes the existing one) with
+  `transport = WEBRTC` and fires `StreamSession`. The existing handler starts the producers
+  (`interpipesink {session_id}_video` / `_audio`), the virtual display, the runner and the audio sink.
+. `POST` then fires `WebRTCSession` with the offer, the negotiated codec and payload types, bitrate, fps and
+  resolution, and waits (bounded) on the event's answer promise. The handler in `sessions/moonlight.cpp` starts
+  `start_streaming_webrtc` immediately: there is no RTSP handshake, ENet connection or RTP ping wait.
+. The consumer is one pipeline with `interpipesrc_{session_id}_video`, `interpipesrc_{session_id}_audio` and a
+  `webrtcbin`, so pause, stop and switch-producer handlers act on it unchanged. The answer contains every server
+  ICE candidate (gathering completes before the answer is returned).
+. ICE `disconnected`/`failed` and signaling `DELETE` fire `PauseStreamEvent`; the session can be resumed by a later
+  `POST`. `StopStreamEvent` tears everything down as for Moonlight.
+. The RTSP, ENet and API code ignore sessions whose transport is `WEBRTC` where they are transport specific.
+
+Settings come from `WOLF_WEBRTC_*` environment variables, see xref:user:webrtc.adoc[]. Bearer tokens are stored as
+SHA-256 hashes in `PairedClient::web_token_hash`.
+
+== Known limitations
+
+No adaptive bitrate (REMB/TWCC to encoder bitrate needs a new event), no HDR/colorspace extension, stereo audio
+only, no WebSocket/WebCodecs fallback, no cookie authentication.
+
+* `ControlPacket::MAX_SIZE` in the crate is a send-buffer size, not a wire limit; Wolf derives its own limits from
+  its packet structs.

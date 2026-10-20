@@ -1,0 +1,123 @@
+= Browser streaming (WebRTC)
+
+Wolf can stream straight to a browser over WebRTC, without the `moonlight-web-stream` bridge. The encoded video
+and Opus audio produced for the session are handed to a GStreamer `webrtcbin`, so there is no re-encoding and no
+extra hop. The wire contract is described in xref:dev:webrtc.adoc[].
+
+NOTE: Wolf only provides the server side. You need a client that speaks this signaling API, for example the
+`web/stream` client of moonlight-web-stream. A browser UI and launcher API are not part of Wolf yet.
+
+== Availability
+
+Native WebRTC is built when the `WOLF_WEBRTC` CMake option is `ON` (the default on Linux) and is only active when
+the `webrtcbin` GStreamer element is present at runtime (it ships with `gst-plugins-bad` and needs `libnice`).
+Without them Wolf logs that WebRTC is unavailable and keeps working as a Moonlight server.
+
+== Configuration
+
+The signaling server is configured with environment variables on the Wolf container:
+
+[cols="1,1,3"]
+|===
+|Variable |Default |Description
+
+|`WOLF_WEBRTC_ENABLED`
+|`true`
+|Set to `false` to disable the browser server.
+
+|`WOLF_WEBRTC_PORT`
+|`47986`
+|TCP port of the signaling server.
+
+|`WOLF_WEBRTC_HTTP_ONLY`
+|`false`
+|Serve plain HTTP instead of HTTPS, see <<_https_and_reverse_proxies>>.
+
+|`WOLF_WEBRTC_ALLOWED_ORIGINS`
+|empty
+|Comma separated list of origins allowed by CORS (`*` allows any). Needed when the web client is served from a
+different origin than Wolf.
+
+|`WOLF_WEBRTC_UDP_PORT_MIN` / `WOLF_WEBRTC_UDP_PORT_MAX`
+|unset
+|UDP port range used for ICE. Both must be set, `MIN` must not exceed `MAX`.
+
+|`WOLF_WEBRTC_NAT_1TO1_IP`
+|unset
+|Public IP advertised as an ICE candidate when Wolf is behind NAT.
+
+|`WOLF_WEBRTC_STUN`
+|empty
+|STUN server, for example `stun://stun.l.google.com:19302`.
+
+|`WOLF_WEBRTC_TURN`
+|empty
+|TURN server, for example `turn://user:password@turn.example.com:3478`.
+|===
+
+The video and audio pipelines can be overridden in `config.toml` under `[gstreamer.webrtc]` with
+`h264_video_sink`, `hevc_video_sink`, `av1_video_sink` and `audio_pipeline`. The values replace the part of the
+pipeline after the encoder (or, for audio, after the source). They support the usual session placeholders plus
+`{video_pt}` and `{audio_pt}`, and must end in `wolf_webrtc.`.
+
+== Pairing and bearer tokens
+
+Browsers pair with the same PIN approval as Moonlight clients:
+
+. The client sends `POST /api/webrtc/pair` with `{"client_name": "my browser"}`.
+. Wolf logs a link to the PIN page (same as for Moonlight pairing). Open it and confirm.
+. The response is `{"token": "..."}`. The token is shown **only once**; Wolf stores just its SHA-256 hash.
+
+[source, bash]
+....
+curl -k -X POST https://WOLF_IP:47986/api/webrtc/pair \
+  -H 'Content-Type: application/json' -d '{"client_name": "my browser"}'
+....
+
+Every signaling request then carries `Authorization: Bearer <token>`. Browser clients appear in the paired
+clients list of the Unix socket API and are removed with the usual unpair call, which revokes the token.
+
+== Sessions created through the API
+
+A host agent that already controls Wolf through the Unix socket API does not have to pair. `POST /api/v1/sessions/create`
+accepts `"transport": "webrtc"` and answers with the usual `session_id` plus a `webrtc_token`:
+
+[source, json]
+....
+{"success": true, "session_id": "...", "webrtc_token": "..."}
+....
+
+Hand that token to the browser: it is used as `Authorization: Bearer <token>` on the signaling endpoint, and the
+`POST` offer attaches to the session that the API created (same display, runner and devices) instead of starting a
+new one. The token is only valid for that session and stops working when the session stops. It cannot be combined
+with `client_id`, and the Moonlight-only fields (`aes_key`, `aes_iv`, `rtsp_fake_ip`) are not used for it.
+
+== HTTPS and reverse proxies
+
+By default the server uses Wolf's own certificate (self-signed), so the browser must trust it before the client
+page can call the API. Browsers only expose gamepad access and keyboard lock in a *secure context*, so serve the
+client page over HTTPS (or from `localhost`).
+
+Behind a reverse proxy that terminates TLS, set `WOLF_WEBRTC_HTTP_ONLY=true` and proxy to the signaling port. Do
+not expose the plain HTTP port directly.
+
+== Network
+
+* Open the signaling TCP port, and the ICE UDP range (`WOLF_WEBRTC_UDP_PORT_MIN`/`MAX`) in your firewall. Pin the
+  range so it can be forwarded.
+* Behind NAT, set `WOLF_WEBRTC_NAT_1TO1_IP` to the public address.
+* `OPTIONS /api/host/stream/webrtc` returns the configured STUN/TURN servers as `Link` headers
+  (`rel="ice-server"`). Wolf includes all of its own candidates in the answer; it does not trickle.
+
+== Pause, resume and stop
+
+`DELETE` on the stream URL (and an ICE disconnect or failure) pauses the session like a Moonlight client
+disconnect. A later `POST` resumes it. Moonlight and browser clients can be connected at the same time.
+
+== Limitations
+
+* No adaptive bitrate: the encoder bitrate is the one requested at `POST` time.
+* No HDR/colorspace extension.
+* Stereo audio only.
+* No WebSocket/WebCodecs fallback transport.
+* Cookie authentication compatible with moonlight-web-stream's client is not implemented, use bearer tokens.

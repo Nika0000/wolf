@@ -33,7 +33,11 @@ protected:
   void accept() override;
 
 public:
-  Server(const std::string &certification_file, const std::string &private_key_file);
+  /**
+   * @param require_client_cert: Moonlight clients are authenticated by their certificate; the browser (WebRTC)
+   *                             server turns this off and authenticates requests with a bearer token instead
+   */
+  Server(const std::string &certification_file, const std::string &private_key_file, bool require_client_cert = true);
   static x509::x509_ptr get_client_cert(const std::shared_ptr<typename ServerBase<HTTPS>::Request> &request);
 };
 } // namespace SimpleWeb

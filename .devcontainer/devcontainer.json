@@ -3,9 +3,14 @@
   "build": {
     "context": "..",
     "dockerfile": "../docker/wolf.Dockerfile",
-    "target": "wolf-builder"
+    "target": "wolf-builder",
+    "args": {
+      "BASE_IMAGE": "wolf-gstreamer:local"
+    }
   },
-  "postStartCommand": "bash $(pwd)/.devcontainer/dev-setup.sh",
+  "postCreateCommand": "bash \"${containerWorkspaceFolder}/.devcontainer/dev-setup.sh\"",
+  "postStartCommand": "bash \"${containerWorkspaceFolder}/.devcontainer/dev-start.sh\"",
+  "shutdownAction": "stopContainer",
   "features": {
     "ghcr.io/nils-geistmann/devcontainers-features/zsh:0": {
       "plugins": [
@@ -32,8 +37,7 @@
     "-v",
     "/var/run/docker.sock:/var/run/docker.sock:ro",
     "-v",
-    "/dev/:/dev/:rw",
-    "--rm",
+    "/dev/:/dev/:rw"
   ],
   "hostRequirements": {
     "gpu": true
@@ -51,7 +55,7 @@
     "WOLF_CFG_FILE": "/etc/wolf/cfg/config.toml",
     "WOLF_PRIVATE_KEY_FILE": "/etc/wolf/cfg/key.pem",
     "WOLF_PRIVATE_CERT_FILE": "/etc/wolf/cfg/cert.pem",
-    "WOLF_PULSE_IMAGE": "ghcr.io/games-on-whales/pulseaudio:master",
+    "WOLF_PULSE_IMAGE": "ghcr.io/nika0000/runners/pulseaudio:edge",
     "WOLF_RENDER_NODE": "/dev/dri/renderD129",
     "WOLF_STOP_CONTAINER_ON_EXIT": "TRUE",
     "WOLF_DOCKER_SOCKET": "/var/run/docker.sock",

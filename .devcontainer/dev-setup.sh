@@ -1,25 +1,16 @@
 #!/bin/bash
-set -e
+set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
 apt-get update
 
-# Install debugger
-apt-get install -y gdb
+# Install development tools once when the container is created.
+apt-get install -y gdb wayland-protocols libdrm-dev libsystemd-dev libncurses5-dev libncursesw5-dev
 
-# Install wayland-protocols
-apt-get install -y wayland-protocols
-
-# Build and install nvtop
-apt-get install -y libdrm-dev libsystemd-dev libncurses5-dev libncursesw5-dev
-cd /tmp/
-git clone https://github.com/Syllo/nvtop.git
-mkdir -p nvtop/build && cd nvtop/build
-CXX=/usr/bin/clang++ cmake .. -DNVIDIA_SUPPORT=ON -DAMDGPU_SUPPORT=ON -DINTEL_SUPPORT=ON
-cmake --build . --target install --config Release
-
-# Setup nvidia
-bash /etc/cont-init.d/30-nvidia.sh
-
-# Create base wolf cfg folder
-mkdir -p $WOLF_CFG_FOLDER
+# Use a fresh build directory so setup can also be rerun after a partial failure.
+nvtop_build_dir="$(mktemp -d /tmp/wolf-nvtop.XXXXXX)"
+trap 'rm -rf -- "$nvtop_build_dir"' EXIT
+git clone --depth 1 https://github.com/Syllo/nvtop.git "$nvtop_build_dir/source"
+CXX=/usr/bin/clang++ cmake -S "$nvtop_build_dir/source" -B "$nvtop_build_dir/build" \
+  -DNVIDIA_SUPPORT=ON -DAMDGPU_SUPPORT=ON -DINTEL_SUPPORT=ON
+cmake --build "$nvtop_build_dir/build" --target install --config Release

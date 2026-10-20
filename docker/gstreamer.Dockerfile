@@ -6,6 +6,8 @@ ENV DEB_BUILD_OPTIONS=noddebs
 
 ARG GSTREAMER_VERSION=1.26.7
 ENV GSTREAMER_VERSION=$GSTREAMER_VERSION
+ARG LIBNICE_VERSION=0.1.22
+ENV LIBNICE_VERSION=$LIBNICE_VERSION
 
 ENV SOURCE_PATH=/sources/
 WORKDIR $SOURCE_PATH
@@ -21,7 +23,8 @@ Depends: libc6, libcap2, libcap2-bin, libdw1, libglib2.0-0, libunwind8,
           libegl1, libgl1, libgles2, libudev1, libva-drm2, libva-wayland2, libva-x11-2, libva2,
           libwayland-client0, libx11-6, libx11-xcb1,  libxrandr2, libvpl2, libzxing3, libopenexr-3-1-30, librsvg2-2, libwebp7,
           libcairo2, libcairo-gobject2, libjpeg8, libopenjp2-7, liblcms2-2, libzbar0, libaom3, libsoup-2.4-1, libopengl0,
-          libgbm1, libglx0, libgl1, libgudev-1.0-0
+          libgbm1, libglx0, libgl1, libgudev-1.0-0,
+        libnice10, libsrtp2-1, libssl3
 Provides: gstreamer, libgstreamer1.0-0
 Description: Manually built from git
 EOT
@@ -38,7 +41,8 @@ RUN <<_GSTREAMER_INSTALL
         libx11-dev libx11-xcb-dev libxfixes-dev libxdamage-dev libwayland-dev wayland-protocols libpulse-dev libglib2.0-dev \
         libopenjp2-7-dev liblcms2-dev libcairo2-dev libcairo-gobject2 libwebp7 librsvg2-dev libaom-dev \
         libharfbuzz-dev libpango1.0-dev libsoup-2.4-1 libopengl-dev libgbm-dev libegl-dev \
-        libglu1-mesa-dev freeglut3-dev mesa-common-dev libgl1-mesa-dev libgles-dev libgl-dev libglx-dev libgudev-1.0-dev
+        libglu1-mesa-dev freeglut3-dev mesa-common-dev libgl1-mesa-dev libgles-dev libgl-dev libglx-dev libgudev-1.0-dev \
+        libnice-dev libssl-dev libsrtp2-dev
         "
     apt-get update -y
     apt-get install -y --no-install-recommends $DEV_PACKAGES
@@ -76,6 +80,10 @@ RUN <<_GSTREAMER_INSTALL
         -Dgst-plugins-bad:qsv=enabled \
         -Dgst-plugins-bad:aom=enabled \
         -Dgst-plugins-bad:nvcodec=enabled  \
+        -Dgst-plugins-bad:webrtc=enabled \
+        -Dgst-plugins-bad:dtls=enabled \
+        -Dgst-plugins-bad:sctp=enabled \
+        -Dgst-plugins-bad:srtp=enabled \
         -Dgst-plugins-base:gl=enabled  \
         -Dgstreamer-vaapi:x11=disabled \
         -Dgst-plugins-base:gl_winsys=wayland,egl,gbm,surfaceless  \
@@ -87,6 +95,12 @@ RUN <<_GSTREAMER_INSTALL
     # fake install, this way we'll keep runtime dependencies and we can safely delete all the additional packages
     equivs-build $SOURCE_PATH/gstreamer.control
     dpkg -i gstreamer-wolf_${GSTREAMER_VERSION}_all.deb
+
+    # libnice GStreamer plugin (nicesrc/nicesink), required by webrtcbin
+    git clone --depth 1 --branch $LIBNICE_VERSION https://gitlab.freedesktop.org/libnice/libnice.git $SOURCE_PATH/libnice
+    cd $SOURCE_PATH/libnice
+    meson setup --buildtype=release --strip -Dgstreamer=enabled -Dgupnp=disabled -Dtests=disabled -Dexamples=disabled -Dintrospection=disabled build
+    meson install -C build
 
     # Add GstInterpipe
     git clone https://github.com/games-on-whales/gst-interpipe.git $SOURCE_PATH/gst-interpipe

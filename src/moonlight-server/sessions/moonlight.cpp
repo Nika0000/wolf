@@ -5,6 +5,7 @@
 #include <sessions/handlers.hpp>
 #include <state/sessions.hpp>
 #include <streaming/streaming.hpp>
+#include <streaming/webrtc.hpp>
 
 namespace wolf::core::sessions {
 
@@ -38,6 +39,37 @@ immer::box<RTPPingType> wait_for_ping(std::shared_ptr<events::EventBusType> ev_b
   handler.unregister();
 
   return ping_ev;
+}
+
+/**
+ * The WebRTC video pipeline of `app` for the negotiated codec, empty when the app doesn't provide one
+ */
+static const std::string &webrtc_video_pipeline(const events::App &app, moonlight::webrtc::VideoCodec codec) {
+  switch (codec) {
+  case moonlight::webrtc::VideoCodec::H265:
+    return app.hevc_webrtc_gst_pipeline;
+  case moonlight::webrtc::VideoCodec::AV1:
+    return app.av1_webrtc_gst_pipeline;
+  case moonlight::webrtc::VideoCodec::H264:
+  default:
+    return app.h264_webrtc_gst_pipeline;
+  }
+}
+
+/**
+ * A fresh session creates its Wayland display asynchronously: give the producer a moment to publish its interpipe
+ * before the consumer tries to listen to it (Moonlight has the RTSP handshake to cover for this).
+ * Sessions that join a lobby, or have no compositor of their own, already have a producer.
+ */
+static void wait_for_video_producer(const events::StreamSession &session, std::string_view producer_id) {
+  constexpr auto timeout = std::chrono::seconds(15);
+  if (!session.app->start_virtual_compositor || producer_id != session.session_id) {
+    return;
+  }
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+  while (!*session.wayland_display->load() && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
 }
 
 immer::vector<immer::box<events::EventBusHandlers>>
@@ -262,6 +294,51 @@ setup_moonlight_handlers(const immer::box<state::AppState> &app_state,
                                            ping_ev->audio_socket.get(),
                                            sink_name,
                                            server_name);
+        }).detach();
+      }));
+
+  /* Browser sessions: no RTSP handshake nor RTP ping, the consumer starts right away */
+  handlers.push_back(app_state->event_bus->register_handler<immer::box<events::WebRTCSession>>(
+      [ev_bus = app_state->event_bus,
+       running_sessions = app_state->running_sessions](const immer::box<events::WebRTCSession> &sess) {
+        std::thread([sess, ev_bus, running_sessions]() {
+          auto fail = [&sess](std::string_view reason) {
+            logs::log(logs::warning, "[WEBRTC] Session {}: {}", sess->session_id, reason);
+            if (sess->answer.get()) {
+              sess->answer.get()->set_value(std::nullopt);
+            }
+          };
+
+          auto session = state::get_session_by_id(*running_sessions->load(), sess->session_id);
+          if (!session || session->transport != events::SessionTransport::WEBRTC) {
+            return fail("not a running WebRTC session");
+          }
+          if (!sess->peer.get() || !streaming::webrtc::is_available()) {
+            return fail("WebRTC streaming is not available");
+          }
+          const auto &video_pipeline = webrtc_video_pipeline(*session->app, sess->media.video);
+          if (video_pipeline.empty() || session->app->opus_webrtc_gst_pipeline.empty()) {
+            return fail("the app has no WebRTC pipeline for the negotiated codec");
+          }
+
+          wait_for_video_producer(*session, sess->producer_id);
+
+          streaming::webrtc::start_streaming_webrtc(sess->peer.get(),
+                                                    {.session = *session,
+                                                     .offer = sess->offer,
+                                                     .media = sess->media,
+                                                     .offer_sdp = sess->offer_sdp,
+                                                     .producer_id = sess->producer_id,
+                                                     .app_name = sess->app_name,
+                                                     .video_pipeline = video_pipeline,
+                                                     .audio_pipeline = session->app->opus_webrtc_gst_pipeline,
+                                                     .ice = sess->ice},
+                                                    ev_bus,
+                                                    [sess](std::optional<std::string> answer) {
+                                                      if (sess->answer.get()) {
+                                                        sess->answer.get()->set_value(std::move(answer));
+                                                      }
+                                                    });
         }).detach();
       }));
 

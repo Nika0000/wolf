@@ -2,18 +2,22 @@
 
 namespace SimpleWeb {
 
-Server<HTTPS>::Server(const std::string &certification_file, const std::string &private_key_file)
+Server<HTTPS>::Server(const std::string &certification_file,
+                      const std::string &private_key_file,
+                      bool require_client_cert)
     : ServerBase<HTTPS>::ServerBase(443), context(asio::ssl::context::tls) {
 
   context.use_certificate_chain_file(certification_file);
   context.use_private_key_file(private_key_file, asio::ssl::context::pem);
 
-  context.set_verify_mode(boost::asio::ssl::verify_peer | boost::asio::ssl::verify_fail_if_no_peer_cert |
-                          boost::asio::ssl::verify_client_once);
-  context.set_verify_callback([](int verified, boost::asio::ssl::verify_context &ctx) {
-    // To respond with an error message, a connection must be established
-    return 1;
-  });
+  if (require_client_cert) {
+    context.set_verify_mode(boost::asio::ssl::verify_peer | boost::asio::ssl::verify_fail_if_no_peer_cert |
+                            boost::asio::ssl::verify_client_once);
+    context.set_verify_callback([](int verified, boost::asio::ssl::verify_context &ctx) {
+      // To respond with an error message, a connection must be established
+      return 1;
+    });
+  }
 
   this->on_error = [](std::shared_ptr<typename ServerBase<HTTPS>::Request> request, const error_code &ec) -> void {
     // TODO: why is stream truncated happening so frequently?
