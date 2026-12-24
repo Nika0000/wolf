@@ -35,6 +35,10 @@ Wolf is configured via a TOML config file and some additional optional ENV varia
 |ghcr.io/games-on-whales/pulseaudio:fedora
 |Fallback only: the PulseAudio image Wolf spins up as a sidecar container if neither the embedded server nor `PULSE_SERVER` is reachable
 
+|WOLF_START_MDNS
+|true
+|Set to `false` to stop Wolf from advertising itself via mDNS; clients will then have to add the host manually
+
 |WOLF_STOP_CONTAINER_ON_EXIT
 |TRUE
 |Set to False in order to avoid force stop and removal of containers when the connection is closed
