@@ -2,6 +2,9 @@
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
+# Bind-mounted/FetchContent dirs are owned by a different uid; avoid git "dubious ownership" errors.
+git config --global --add safe.directory '*'
+
 apt-get update
 
 # Install development tools once when the container is created.

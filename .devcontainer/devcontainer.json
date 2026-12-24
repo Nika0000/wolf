@@ -4,6 +4,9 @@
     "context": "..",
     "dockerfile": "../docker/wolf.Dockerfile",
     "target": "wolf-builder",
+    // Local Ubuntu build with webrtcbin + libnice (upstream :1.26.7 images are Fedora or lack WebRTC).
+    // Build: docker build -f docker/gpu-drivers.Dockerfile --build-arg BASE_IMAGE=ghcr.io/games-on-whales/base-app:edge -t gpu-drivers:local docker/
+    //        docker build -f docker/gstreamer.Dockerfile --build-arg BASE_IMAGE=gpu-drivers:local -t wolf-gstreamer:local docker/
     "args": {
       "BASE_IMAGE": "wolf-gstreamer:local"
     }
@@ -28,6 +31,11 @@
   },
   "runArgs": [
     "--network=host",
+    // Keep build output on a Docker volume (ext4), not the slow /mnt/d (9p) bind mount.
+    "-v",
+    "wolf-build:/workspaces/wolf/build",
+    "-v",
+    "wolf-ccache:/root/.cache/ccache",
     "-v",
     "/var/run/wolf:/var/run/wolf:rw",
     "-v",
@@ -39,14 +47,7 @@
     "-v",
     "/dev/:/dev/:rw"
   ],
-  "hostRequirements": {
-    "gpu": true
-  },
   "privileged": true,
-  "containerEnv": {
-    "NVIDIA_DRIVER_CAPABILITIES": "all",
-    "NVIDIA_VISIBLE_DEVICES": "all"
-  },
   "remoteEnv": {
     "XDG_RUNTIME_DIR": "/var/run/wolf",
     "WOLF_LOG_LEVEL": "DEBUG",
@@ -55,8 +56,12 @@
     "WOLF_CFG_FILE": "/etc/wolf/cfg/config.toml",
     "WOLF_PRIVATE_KEY_FILE": "/etc/wolf/cfg/key.pem",
     "WOLF_PRIVATE_CERT_FILE": "/etc/wolf/cfg/cert.pem",
-    "WOLF_PULSE_IMAGE": "ghcr.io/nika0000/runners/pulseaudio:edge",
-    "WOLF_RENDER_NODE": "/dev/dri/renderD129",
+    "WOLF_PULSE_IMAGE": "ghcr.io/games-on-whales/pulseaudio:master",
+    // No NVIDIA / no usable render node: force software (x264enc) pipeline.
+    // For Intel iGPU on native Linux, set WOLF_RENDER_NODE=/dev/dri/renderD128 and remove USE_ZERO_COPY.
+    // "software" makes gst-wayland-display use Mesa llvmpipe (EGL_MESA_device_software).
+    "WOLF_RENDER_NODE": "software",
+    "WOLF_USE_ZERO_COPY": "FALSE",
     "WOLF_STOP_CONTAINER_ON_EXIT": "TRUE",
     "WOLF_DOCKER_SOCKET": "/var/run/docker.sock",
     "WOLF_DOCKER_FAKE_UDEV_PATH": "/etc/wolf/fake-udev",
