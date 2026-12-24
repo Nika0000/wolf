@@ -244,6 +244,13 @@ void run() {
     logs::log(logs::info, "mDNS service disabled via WOLF_START_MDNS");
   }
 
+  // Count the runner containers so that shutdown can wait for them to be torn down
+  auto running_containers = std::make_shared<std::atomic<int>>(0);
+  auto container_created_handler = local_state->event_bus->register_handler<immer::box<events::DockerContainerCreated>>(
+      [running_containers](const immer::box<events::DockerContainerCreated> &) { ++(*running_containers); });
+  auto container_stopped_handler = local_state->event_bus->register_handler<immer::box<events::DockerContainerStopped>>(
+      [running_containers](const immer::box<events::DockerContainerStopped> &) { --(*running_containers); });
+
   auto audio_server = setup_audio_server(local_state->host->host_xdg_runtime_dir, runtime_dir);
   // PulseAudio sink-input router (hostname -> session_id -> virtual_sink_<session>)
   auto pulse_router_state = std::make_shared<audio::PulseAudioRouterState>(audio_server->server);
@@ -279,8 +286,8 @@ void run() {
 
   // fire_event is synchronous, but container/pipeline teardown can still settle
   // asynchronously; wait (bounded) for the state to drain before we exit.
-  for (int i = 0;
-       i < 100 && (!local_state->running_sessions->load().get().empty() || !local_state->lobbies->load().get().empty());
+  for (int i = 0; i < 100 && (!local_state->running_sessions->load().get().empty() ||
+                              !local_state->lobbies->load().get().empty() || running_containers->load() > 0);
        i++) {
     std::this_thread::sleep_for(100ms);
   }
