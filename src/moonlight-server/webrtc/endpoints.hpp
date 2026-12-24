@@ -1,7 +1,6 @@
 #pragma once
 
-#include <boost/thread/future.hpp>
-#include <events/events.hpp> // keep first, it enables the boost::future continuations
+#include <events/events.hpp> // keep first, it defines BOOST_THREAD_PROVIDES_FUTURE_CONTINUATION before boost/thread/future.hpp
 #include <helpers/logger.hpp>
 #include <immer/atom.hpp>
 #include <immer/map.hpp>
