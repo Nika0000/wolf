@@ -3,6 +3,8 @@ FROM $BASE_IMAGE AS builder
 
 ARG GSTREAMER_VERSION=1.26.7
 ENV GSTREAMER_VERSION=$GSTREAMER_VERSION
+ARG LIBNICE_VERSION=0.1.22
+ENV LIBNICE_VERSION=$LIBNICE_VERSION
 
 ENV SOURCE_PATH=/sources/
 WORKDIR $SOURCE_PATH
@@ -20,7 +22,8 @@ RUN <<_GSTREAMER_INSTALL
         libX11-devel libxcb-devel libXfixes-devel libXdamage-devel wayland-devel wayland-protocols-devel pulseaudio-libs-devel glib2-devel \
         openjpeg2-devel lcms2-devel cairo-devel cairo-gobject-devel libwebp librsvg2-devel libaom-devel \
         harfbuzz-devel pango-devel libsoup-devel libglvnd-devel mesa-libgbm-devel mesa-libEGL-devel \
-        mesa-libGLU-devel freeglut-devel mesa-libGL-devel mesa-libGLES-devel libgudev-devel
+        mesa-libGLU-devel freeglut-devel mesa-libGL-devel mesa-libGLES-devel libgudev-devel \
+        libnice-devel openssl-devel libsrtp-devel
         "
     dnf install -y $DEV_PACKAGES
 
@@ -57,12 +60,24 @@ RUN <<_GSTREAMER_INSTALL
         -Dgst-plugins-bad:qsv=enabled \
         -Dgst-plugins-bad:aom=enabled \
         -Dgst-plugins-bad:nvcodec=enabled  \
+        -Dgst-plugins-bad:webrtc=enabled \
+        -Dgst-plugins-bad:dtls=enabled \
+        -Dgst-plugins-bad:sctp=enabled \
+        -Dgst-plugins-bad:srtp=enabled \
         -Dgst-plugins-base:gl=enabled  \
         -Dgstreamer-vaapi:x11=disabled \
         -Dgst-plugins-base:gl_winsys=wayland,egl,gbm,surfaceless  \
         -Dvaapi=enabled \
         build
     meson compile -C build
+    meson install -C build
+
+    # libnice GStreamer plugin (nicesrc/nicesink), required by webrtcbin. Fedora's package would pull in
+    # the distro GStreamer.
+    git clone --depth 1 --branch $LIBNICE_VERSION https://gitlab.freedesktop.org/libnice/libnice.git $SOURCE_PATH/libnice
+    cd $SOURCE_PATH/libnice
+    meson setup --buildtype=release --strip -Dgstreamer=enabled -Dgupnp=disabled -Dtests=disabled \
+        -Dexamples=disabled -Dintrospection=disabled build
     meson install -C build
 
     # Add GstInterpipe
