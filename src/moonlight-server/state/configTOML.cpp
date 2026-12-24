@@ -425,11 +425,10 @@ Config load_or_default(const std::string &source,
 
   // Software encoders (x264/x265/...) have no default video_params: an empty string would leave a bare "! !" in the
   // pipeline (syntax error) and feed unconverted raw frames to the encoder. Use a generic CPU conversion instead.
-  const std::string sw_video_params =
-      "videoconvertscale !\n"
-      "videorate !\n"
-      "video/x-raw, width={width}, height={height}, framerate={fps}/1, format=I420,\n"
-      "chroma-site={color_range}, colorimetry={color_space}";
+  const std::string sw_video_params = "videoconvertscale !\n"
+                                      "videorate !\n"
+                                      "video/x-raw, width={width}, height={height}, framerate={fps}/1, format=I420,\n"
+                                      "chroma-site={color_range}, colorimetry={color_space}";
   if (h264_video_params.empty())
     h264_video_params = sw_video_params;
   if (hevc_encoder && hevc_video_params.empty())
