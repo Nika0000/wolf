@@ -24,3 +24,4 @@ build/
 .lsp
 
 graphify-out/
+.tmp-local/

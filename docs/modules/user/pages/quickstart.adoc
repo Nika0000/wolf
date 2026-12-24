@@ -6,6 +6,12 @@ You can run the quickstart script directly with `curl -sSL https://raw.githubuse
 
 == Docker
 
+Choose an image tag based on your use case:
+
+* `stable`: Use the latest monthly release.
+* `vYYYY.MM`: Use a specific monthly release, such as `v2026.10`.
+* `beta`: Use the latest development build for testing.
+
 [tabs]
 ======
 Intel/AMD::
@@ -691,6 +697,28 @@ These are the default values, if you want to assign custom ports you can set the
 * `WOLF_VIDEO_PING_PORT`
 * `WOLF_AUDIO_PING_PORT`
 
+====
+
+[WARNING]
+====
+Older Wolf versions accepted any client certificate that named an issuer Wolf didn't know, as a
+workaround for some moonlight-embedded builds. Such a certificate passes as an already paired client,
+so any client on the network could use Wolf without pairing. This is now off; set
+`WOLF_ALLOW_UNKNOWN_ISSUER_CERTS=TRUE` to bring it back, only on a network you trust.
+====
+
+[TIP]
+====
+Apps run as UID/GID `1000:1000` by default. Newly paired clients inherit this,
+and you can change it per client later from xref:wolf-ui.adoc[]. If your host
+uses a different convention (for example Unraid, where `nobody` is `99:100`),
+set the defaults for every new client with the environment variables:
+
+* `WOLF_DEFAULT_RUN_UID`
+* `WOLF_DEFAULT_RUN_GID`
+
+These only affect the defaults applied to *new* clients; existing clients keep
+their saved values.
 ====
 
 == Moonlight pairing
