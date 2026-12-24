@@ -31,6 +31,10 @@ static audio::AudioRTPHeaders *get_rtp_audio_from_buf(GstBuffer *buf) {
   return (audio::AudioRTPHeaders *)copy_buffer_data(buf).first;
 }
 
+static gst_moonlight_video::VideoRTPHeaders *get_rtp_video_from_buf(GstBuffer *buf) {
+  return (gst_moonlight_video::VideoRTPHeaders *)copy_buffer_data(buf).first;
+}
+
 static std::string get_str_from_buf(GstBuffer *buf) {
   auto copy = copy_buffer_data(buf);
   return {copy.first, copy.second};
@@ -146,6 +150,34 @@ TEST_CASE_METHOD(GStreamerTestsFixture, "RTP VIDEO Splits", "[GSTPlugin]") {
         std::string(first_payload.begin() + sizeof(gst_moonlight_video::VideoShortHeader), first_payload.end()),
         Equals("Never go"));
     // TODO: proper check content and FEC
+  }
+
+  SECTION("Multi block FEC updates stream packet indexes") {
+    rtpmoonlightpay->cur_seq_number = 0;
+    rtpmoonlightpay->frame_num = 0;
+    rtpmoonlightpay->payload_size = MAX_RTP_HEADER_SIZE + 1;
+    rtpmoonlightpay->fec_percentage = 20;
+    rtpmoonlightpay->min_required_fec_packets = 0;
+
+    auto payload = std::string(100, 'x');
+    auto payload_buf = gst_buffer_new_and_fill(payload.size(), payload.c_str());
+    auto video_payload = gst_moonlight_video::prepend_video_header(*rtpmoonlightpay, payload_buf);
+    auto rtp_packets = gst_moonlight_video::generate_rtp_packets(*rtpmoonlightpay, video_payload);
+    auto final_packets = gst_moonlight_video::generate_fec_multi_blocks(rtpmoonlightpay,
+                                                                        rtp_packets,
+                                                                        gst_buffer_list_length(rtp_packets),
+                                                                        payload_buf);
+
+    for (guint i = 0; i < gst_buffer_list_length(final_packets); ++i) {
+      auto packet = get_rtp_video_from_buf(gst_buffer_list_get(final_packets, i));
+      auto sequence_number = boost::endian::big_to_native(packet->rtp.sequenceNumber);
+      REQUIRE(packet->packet.streamPacketIndex == (sequence_number << 8));
+      delete[] reinterpret_cast<char *>(packet);
+    }
+
+    gst_buffer_list_unref(final_packets);
+    gst_buffer_unref(video_payload);
+    gst_buffer_unref(payload_buf);
   }
 
   /* Cleanup */

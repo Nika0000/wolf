@@ -9,6 +9,12 @@
 namespace wolf::core::virtual_display {
 struct WaylandState {
   /**
+   * The pipeline that owns wayland_plugin. Releasing the element after its pipeline has been finalized is a
+   * use-after-free: keep this declared before wayland_plugin, so that it's destroyed after it.
+   */
+  gstreamer::gst_element_ptr pipeline;
+
+  /**
    * The wayland plugin element,
    * we need a reference so that we can send events directly to it (mouse, keyboard, ...)
    */
@@ -27,9 +33,12 @@ struct WaylandState {
   std::set<unsigned int> pressed_buttons;
 };
 
-wl_state_ptr create_wayland_display(gstreamer::gst_element_ptr wayland_plugin, const std::string &wayland_socket_name) {
-  return std::make_shared<WaylandState>(
-      WaylandState{.wayland_plugin = wayland_plugin, .wayland_socket_name = wayland_socket_name});
+wl_state_ptr create_wayland_display(gstreamer::gst_element_ptr wayland_plugin,
+                                    const std::string &wayland_socket_name,
+                                    gstreamer::gst_element_ptr pipeline) {
+  return std::make_shared<WaylandState>(WaylandState{.pipeline = std::move(pipeline),
+                                                     .wayland_plugin = std::move(wayland_plugin),
+                                                     .wayland_socket_name = wayland_socket_name});
 }
 
 std::string get_wayland_socket_name(WaylandState &w_state) {
