@@ -127,6 +127,12 @@ std::optional<events::StreamSession> get_current_session(const enet_clients_map 
   return std::nullopt;
 }
 
+bool has_connected_client(const enet_clients_map &connected_clients, const std::string &session_id) {
+  return std::any_of(connected_clients.begin(), connected_clients.end(), [&session_id](const auto &client) {
+    return client.second->session_id == session_id;
+  });
+}
+
 std::shared_ptr<ENetPeer> to_shared_ptr(ENetPeer *peer) {
   return std::shared_ptr<ENetPeer>(peer, [](auto _peer) {
     // DO NOTHING, we don't want to free peer, the lifecycle is dictated by enet
@@ -145,13 +151,15 @@ void run_control(int port,
 
   ENetEvent event;
 
-  immer::atom<enet_clients_map> connected_clients;
+  // Shared with the delayed pause threads, which may outlive this function
+  auto connected_clients = std::make_shared<immer::atom<enet_clients_map>>();
 
   auto stop_ev = event_bus->register_handler<immer::box<StopStreamEvent>>(
-      [&connected_clients](const immer::box<StopStreamEvent> &ev) {
+      [connected_clients](const immer::box<StopStreamEvent> &ev) {
         auto terminate_pkt = ControlTerminatePacket{};
         std::string plaintext = {(char *)&terminate_pkt, sizeof(terminate_pkt)};
-        for (auto &[peer, session] : *connected_clients.load()) {
+        const enet_clients_map clients = *connected_clients->load();
+        for (auto &[peer, session] : clients) {
           if (session->session_id == ev->session_id) {
             immer::box<std::shared_ptr<ENetPeer>> enet_client = {to_shared_ptr(peer)};
             encrypt_and_send(plaintext, session->aes_key, enet_client);
@@ -164,14 +172,14 @@ void run_control(int port,
   while (true) {
     if (enet_host_service(host.get(), &event, timeout.count()) > 0) {
       auto [client_ip, client_port] = get_ip((sockaddr *)&event.peer->address.address);
-      auto client_session = get_current_session(connected_clients, running_sessions, client_ip, event);
+      auto client_session = get_current_session(*connected_clients->load(), running_sessions, client_ip, event);
       if (client_session) {
         switch (event.type) {
         case ENET_EVENT_TYPE_NONE:
           break;
         case ENET_EVENT_TYPE_CONNECT:
           logs::log(logs::debug, "[ENET] connected client: {}:{}", client_ip, client_port);
-          connected_clients.update([peer = event.peer, client_session](const enet_clients_map &m) {
+          connected_clients->update([peer = event.peer, client_session](const enet_clients_map &m) {
             return m.set(peer, client_session.value());
           });
           event_bus->fire_event(
@@ -179,9 +187,14 @@ void run_control(int port,
           break;
         case ENET_EVENT_TYPE_DISCONNECT:
           logs::log(logs::debug, "[ENET] disconnected client: {}:{}", client_ip, client_port);
-          connected_clients.update([peer = event.peer](const enet_clients_map &m) { return m.erase(peer); });
-          event_bus->fire_event(
-              immer::box<PauseStreamEvent>(PauseStreamEvent{.session_id = client_session->session_id}));
+          connected_clients->update([peer = event.peer](const enet_clients_map &m) { return m.erase(peer); });
+          // Give a client that is reconnecting a moment before pausing its session
+          std::thread([connected_clients, event_bus, session_id = client_session->session_id]() {
+            std::this_thread::sleep_for(std::chrono::seconds(2));
+            if (!has_connected_client(*connected_clients->load(), session_id)) {
+              event_bus->fire_event(immer::box<PauseStreamEvent>(PauseStreamEvent{.session_id = session_id}));
+            }
+          }).detach();
           break;
         case ENET_EVENT_TYPE_RECEIVE:
           enet_packet packet = {event.packet, enet_packet_destroy};
