@@ -222,7 +222,7 @@ void run() {
                       state::get_port(state::AUDIO_PING_PORT),
                       local_state->event_bus);
   // Wolf API server
-  auto main_thread = std::thread([local_state, runtime_dir]() { wolf::api::start_server(runtime_dir, local_state); });
+  std::thread([local_state, runtime_dir]() { wolf::api::start_server(runtime_dir, local_state); }).detach();
 
   // mDNS
   if (utils::get_env("WOLF_START_MDNS", "true") == std::string("true")) {
