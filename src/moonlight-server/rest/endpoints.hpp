@@ -470,6 +470,10 @@ void resume(const std::shared_ptr<typename SimpleWeb::Server<SimpleWeb::HTTPS>::
   if (old_session) {
     auto new_session =
         create_run_session(request->parse_query_string(), client_ip, current_client, state, *old_session->app);
+    // The stream producers and the runner are bound to the session_id, so a resumed session has to keep it
+    new_session->session_id = old_session->session_id;
+    new_session->producer_id = std::move(old_session->producer_id);
+    new_session->idle_timeout_seconds = old_session->idle_timeout_seconds;
     // Carry over the old session display handle
     new_session->wayland_display = std::move(old_session->wayland_display);
     // Carry over the old session devices, they'll be already plugged into the container
