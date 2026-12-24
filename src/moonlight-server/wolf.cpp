@@ -215,8 +215,6 @@ void run() {
     control::run_control(state::get_port(state::CONTROL_PORT), sessions, ev_bus);
   }).detach();
 
-  sessions::setup_idle_timeout_watchdog(local_state->running_sessions, local_state->event_bus);
-
   // RTP
   rtp::start_rtp_ping(state::get_port(state::VIDEO_PING_PORT),
                       state::get_port(state::AUDIO_PING_PORT),
@@ -254,6 +252,9 @@ void run() {
   auto moonlight_sess_handlers = sessions::setup_moonlight_handlers(local_state, runtime_dir, audio_server);
   // Setup event handlers for player Lobbies
   auto lobbies_handlers = sessions::setup_lobbies_handlers(local_state, runtime_dir, audio_server);
+  // Setup the watchdog that stops sessions past their idle timeout
+  auto idle_watchdog_handlers =
+      sessions::setup_idle_timeout_watchdog(local_state->running_sessions, local_state->event_bus);
 
   // Park the main thread until a termination signal arrives. supervisord sends
   // SIGINT on container stop (stopsignal=INT) and waits stopwaitsecs for us to
