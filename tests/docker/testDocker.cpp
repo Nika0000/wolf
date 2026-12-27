@@ -122,7 +122,7 @@ TEST_CASE("Stopping a runner honours the container StopTimeout", "[DOCKER]") {
   auto event_bus = std::make_shared<events::EventBusType>();
   // Takes 5s to shut down on SIGTERM, a second SIGTERM would cut that short
   auto runner = state::get_runner(wolf::config::AppDocker{.name = "WolfTestStopTimeout",
-                                                          .image = "busybox",
+                                                          .image = "busybox:latest",
                                                           .mounts = {},
                                                           .env = {},
                                                           .devices = {},
