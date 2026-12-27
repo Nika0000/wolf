@@ -24,3 +24,6 @@ build/
 .lsp
 
 graphify-out/
+.tmp-local/
+.claude/settings.local.json
+.claude/state/

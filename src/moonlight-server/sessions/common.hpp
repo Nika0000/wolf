@@ -3,4 +3,4 @@
 
 namespace wolf::core::sessions {
 constexpr std::string_view VIRTUAL_SINK_PREFIX = "virtual_sink_";
-}
+} // namespace wolf::core::sessions

@@ -6,6 +6,7 @@
 #include <gst/cuda/gstcudaloader.h>
 #include <gst/cuda/gstcudautils.h>
 #include <helpers/logger.hpp>
+#include <optional>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <vector>
@@ -141,8 +142,28 @@ std::optional<int> getCudaDeviceFromDri(const fs::path &driPath) {
   return getCudaDeviceIndexFromPciBusId(*pciBusId);
 }
 
+bool is_context_valid(const gst_context_ptr &context) {
+  if (!context || !context->cuda_context) {
+    return false;
+  }
+  if (!gst_cuda_context_push(context->cuda_context.get())) {
+    logs::log(logs::warning, "Cached CUDA context appears to be invalid (push failed)");
+    return false;
+  }
+  if (!gst_cuda_context_pop(nullptr)) {
+    logs::log(logs::warning, "Failed to pop the CUDA context after validation");
+    return false;
+  }
+  return true;
+}
+
 bool set_context(gst_context_ptr context, GstMessage *msg) {
   if (GST_MESSAGE_TYPE(msg) == GST_MESSAGE_NEED_CONTEXT) {
+    if (!is_context_valid(context)) {
+      logs::log(logs::warning, "Attempted to reuse an invalid CUDA context, skipping.");
+      return false;
+    }
+
     const gchar *context_type;
     gst_message_parse_context_type(msg, &context_type);
 

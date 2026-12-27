@@ -93,13 +93,17 @@ std::optional<std::string> get_nvidia_node(std::string_view primary_node) {
  */
 std::shared_ptr<drmDevice> drm_open_device(std::string_view device) {
   auto render_node_fd = open(device.data(), O_RDWR | O_CLOEXEC);
+  if (render_node_fd < 0) {
+    throw std::runtime_error(fmt::format("Error opening DRM device {}, {}", device, strerror(errno)));
+  }
   drmDevice *dev = nullptr;
   auto ret = drmGetDevice2(render_node_fd, 0, &dev);
   if (ret < 0) {
+    close(render_node_fd);
     throw std::runtime_error(fmt::format("Error during drmGetDevice for {}, {}", device, strerror(-ret)));
   }
 
-  return {dev, [&render_node_fd](auto dev) {
+  return {dev, [render_node_fd](auto dev) {
             drmFreeDevice(&dev);
             close(render_node_fd);
           }};
@@ -112,7 +116,13 @@ std::vector<std::string> linked_devices(std::string_view gpu) {
     logs::log(logs::warning, "{} doesn't exists, automatic device recognition failed", gpu);
     return {};
   }
-  auto device = drm_open_device(gpu);
+  std::shared_ptr<drmDevice> device;
+  try {
+    device = drm_open_device(gpu);
+  } catch (const std::exception &e) {
+    logs::log(logs::warning, "{}; automatic device recognition failed", e.what());
+    return {};
+  }
 
   if (device->available_nodes & (1 << DRM_NODE_PRIMARY)) {
     std::string primary_node = device->nodes[DRM_NODE_PRIMARY];
@@ -150,7 +160,18 @@ GPU_VENDOR get_vendor(std::string_view gpu) {
     logs::log(logs::warning, "{} doesn't exists, automatic vendor recognition failed", gpu);
     return UNKNOWN;
   }
-  auto device = drm_open_device(gpu);
+  std::shared_ptr<drmDevice> device;
+  try {
+    device = drm_open_device(gpu);
+  } catch (const std::exception &e) {
+    // e.g. WSL2/virtual DRM nodes that DRM can't describe: fall back to software pipelines
+    logs::log(logs::warning, "{}; treating GPU vendor as unknown", e.what());
+    return UNKNOWN;
+  }
+  if (device->bustype != DRM_BUS_PCI || !device->deviceinfo.pci) {
+    logs::log(logs::warning, "{} is not a PCI device, unable to recognise GPU vendor", gpu);
+    return UNKNOWN;
+  }
 
   pci_access *pacc = pci_alloc();
   pci_init(pacc);
