@@ -282,7 +282,7 @@ TEST_CASE("Joining a lobby plugs all joypads in one event", "[UHID]") {
   // A session with an Xbox pad and a DualSense
   auto session = events::StreamSession{.event_bus = event_bus,
                                        .app = std::make_shared<events::App>(events::App{}),
-                                       .session_id = 1234};
+                                       .session_id = "1234"};
   for (auto [controller_number, type] : {std::pair{0, pkts::XBOX}, std::pair{1, pkts::PS}}) {
     auto c_pkt = pkts::CONTROLLER_ARRIVAL_PACKET{.controller_number = (uint8_t)controller_number,
                                                  .controller_type = type,
