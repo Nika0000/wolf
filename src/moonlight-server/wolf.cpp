@@ -241,6 +241,8 @@ void run() {
     logs::log(logs::info, "mDNS service disabled via WOLF_START_MDNS");
   }
 
+  auto runner_handlers = sessions::setup_runner_handlers(local_state);
+
   auto audio_server = setup_audio_server(local_state->host->host_xdg_runtime_dir, runtime_dir);
   // PulseAudio sink-input router (hostname -> session_id -> virtual_sink_<session>)
   auto pulse_router_state = std::make_shared<audio::PulseAudioRouterState>(audio_server->server);
@@ -273,8 +275,9 @@ void run() {
 
   // fire_event is synchronous, but container/pipeline teardown can still settle
   // asynchronously; wait (bounded) for the state to drain before we exit.
-  for (int i = 0;
-       i < 100 && (!local_state->running_sessions->load().get().empty() || !local_state->lobbies->load().get().empty());
+  for (int i = 0; i < 100 && (!local_state->running_sessions->load().get().empty() ||
+                              !local_state->lobbies->load().get().empty() ||
+                              !local_state->running_containers->load().get().empty());
        i++) {
     std::this_thread::sleep_for(100ms);
   }
