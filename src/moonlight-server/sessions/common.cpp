@@ -1,10 +1,28 @@
 #include <immer/array_transient.hpp>
 #include <immer/map_transient.hpp>
+#include <immer/vector_transient.hpp>
 #include <platforms/hw.hpp>
 #include <sessions/common.hpp>
 #include <sessions/handlers.hpp>
 
 namespace wolf::core::sessions {
+
+immer::vector<immer::box<events::EventBusHandlers>>
+setup_runner_handlers(const immer::box<state::AppState> &app_state) {
+  immer::vector_transient<immer::box<events::EventBusHandlers>> handlers;
+
+  handlers.push_back(app_state->event_bus->register_handler<immer::box<events::DockerContainerCreated>>(
+      [running = app_state->running_containers](const immer::box<events::DockerContainerCreated> &ev) {
+        running->update([&ev](const auto &containers) { return containers.set(ev->container_id, ev->session_id); });
+      }));
+
+  handlers.push_back(app_state->event_bus->register_handler<immer::box<events::DockerContainerStopped>>(
+      [running = app_state->running_containers](const immer::box<events::DockerContainerStopped> &ev) {
+        running->update([&ev](const auto &containers) { return containers.erase(ev->container_id); });
+      }));
+
+  return handlers.persistent();
+}
 
 void start_runner(std::shared_ptr<events::Runner> runner,
                   std::shared_ptr<events::devices_atom_queue> plugged_devices_queue,
