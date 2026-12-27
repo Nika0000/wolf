@@ -504,6 +504,26 @@ TEST_CASE("Sessions APIs", "[API]") {
   response = stop.get();
   REQUIRE(response);
   REQUIRE_THAT(response->second, Equals("{\"success\":true}"));
+
+  // Test that a stop for an already removed session or lobby waits for its runner container too
+  auto stop_removed = [&](const std::string &url, const std::string &body, const std::string &error) {
+    event_bus->fire_event(immer::box<events::DockerContainerCreated>{
+        events::DockerContainerCreated{.container_id = "removed_container", .session_id = "removed"}});
+    auto held = std::async(std::launch::async, [&]() { return req(stop_curl.get(), HTTPMethod::POST, url, body); });
+    CHECK(held.wait_for(std::chrono::milliseconds(500)) == std::future_status::timeout);
+
+    event_bus->fire_event(immer::box<events::DockerContainerStopped>{
+        events::DockerContainerStopped{.container_id = "removed_container", .session_id = "removed"}});
+    auto reply = held.get();
+    REQUIRE(reply);
+    REQUIRE_THAT(reply->second, ContainsSubstring(error));
+  };
+  stop_removed("http://localhost/api/v1/sessions/stop",
+               rfl::json::write(StreamSessionStopRequest{.session_id = "removed"}),
+               "Invalid session_id");
+  stop_removed("http://localhost/api/v1/lobbies/stop",
+               rfl::json::write(events::StopLobbyEvent{.lobby_id = "removed"}),
+               "Invalid lobby ID");
 }
 
 TEST_CASE("Session APIs without app_id or client_id", "[API]") {
@@ -721,6 +741,10 @@ TEST_CASE("Lobbies APIs", "[API]") {
   }
 
   { // Test stopping the lobby
+    auto runner_handlers = wolf::core::sessions::setup_runner_handlers(app_state);
+    event_bus->fire_event(immer::box<events::DockerContainerCreated>{
+        events::DockerContainerCreated{.container_id = "lobby_container", .session_id = lobby_id}});
+
     auto response = req(curl.get(),
                         HTTPMethod::POST,
                         "http://localhost/api/v1/lobbies/stop",
@@ -729,6 +753,8 @@ TEST_CASE("Lobbies APIs", "[API]") {
     auto error_res = rfl::json::read<GenericSuccessResponse>(response->second).value();
     // We expect this to fail since we don't pass a PIN!
     REQUIRE(!error_res.success);
+    event_bus->fire_event(immer::box<events::DockerContainerStopped>{
+        events::DockerContainerStopped{.container_id = "lobby_container", .session_id = lobby_id}});
     // Now try again with the PIN
     response = req(curl.get(),
                    HTTPMethod::POST,

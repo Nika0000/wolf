@@ -546,8 +546,10 @@ void UnixSocketServer::endpoint_StreamSessionStop(const HTTPRequest &req, std::s
       return;
     } else {
       logs::log(logs::warning, "[API] Invalid session_id: {}", session.value().session_id);
-      auto res = GenericErrorResponse{.error = "Invalid session_id"};
-      send_http(socket, 500, rfl::json::write(res));
+      // Moonlight's Quit removes the session while its runner is still shutting down
+      after_containers_exit(state_->app_state, {session_id}, [this, socket]() {
+        send_http(socket, 500, rfl::json::write(GenericErrorResponse{.error = "Invalid session_id"}));
+      });
     }
   } else {
     logs::log(logs::warning, "[API] Invalid event: {} - {}", req.body, session.error().what());
@@ -847,7 +849,13 @@ void UnixSocketServer::endpoint_LobbyStop(const wolf::api::HTTPRequest &req, std
   if (event) {
     auto lobbies = this->state_->app_state->lobbies->load();
     if (auto err = check_lobby_pin(lobbies.get(), event->lobby_id, event->pin)) {
-      send_http(socket, 500, rfl::json::write(GenericErrorResponse{.error = err.value()}));
+      std::vector<std::string> stopping;
+      if (!state::get_lobby_by_id(lobbies.get(), event->lobby_id)) {
+        stopping.push_back(event->lobby_id);
+      }
+      after_containers_exit(state_->app_state, stopping, [this, socket, error = err.value()]() {
+        send_http(socket, 500, rfl::json::write(GenericErrorResponse{.error = error}));
+      });
       return;
     }
     state_->app_state->event_bus->fire_event(immer::box<events::StopLobbyEvent>(event.value()));
