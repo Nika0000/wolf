@@ -5,6 +5,7 @@
 #include <catch2/matchers/catch_matchers_vector.hpp>
 #include <core/docker.hpp>
 #include <docker/json_formatters.hpp>
+#include <future>
 #include <rfl/toml.hpp>
 #include <runners/docker.hpp>
 #include <state/config.hpp>
@@ -111,6 +112,49 @@ TEST_CASE("Docker TOML", "[DOCKER]") {
                }));
   REQUIRE_THAT(container.env, Equals(std::vector<std::string>{"LOG_LEVEL=info"}));
   REQUIRE_THAT(container.base_create_json.value(), Equals("{'HostConfig': {}}"));
+}
+
+TEST_CASE("Stopping a runner honours the container StopTimeout", "[DOCKER]") {
+  using namespace std::chrono_literals;
+  docker::init();
+  docker::DockerAPI docker_api;
+
+  auto event_bus = std::make_shared<events::EventBusType>();
+  // Takes 5s to shut down on SIGTERM, a second SIGTERM would cut that short
+  auto runner = state::get_runner(wolf::config::AppDocker{.name = "WolfTestStopTimeout",
+                                                          .image = "busybox:latest",
+                                                          .mounts = {},
+                                                          .env = {},
+                                                          .devices = {},
+                                                          .ports = {},
+                                                          .base_create_json = R"({
+  "StopTimeout": 30,
+  "Entrypoint": ["sh", "-c", "trap : TERM; sleep 60 & wait; sleep 5 & wait $!; echo saved"]
+})"},
+                                  event_bus);
+
+  std::promise<std::string> created;
+  auto created_handler = event_bus->register_handler<immer::box<events::DockerContainerCreated>>(
+      [&created](const immer::box<events::DockerContainerCreated> &ev) { created.set_value(ev->container_id); });
+  auto running = std::async(std::launch::async, [&runner]() {
+    runner->run("stop_timeout", "/tmp", "/tmp", std::make_shared<events::devices_atom_queue>(), {}, {}, {}, "");
+  });
+  auto container_id = created.get_future();
+  REQUIRE(container_id.wait_for(60s) == std::future_status::ready);
+  std::this_thread::sleep_for(500ms); // Wait for the trap to be set
+
+  auto stop_ev = immer::box<events::StopStreamEvent>(events::StopStreamEvent{.session_id = "stop_timeout"});
+  auto start = std::chrono::steady_clock::now();
+  event_bus->fire_event(stop_ev);
+  REQUIRE(std::chrono::steady_clock::now() - start < 1s); // The caller isn't held while the container stops
+  std::this_thread::sleep_for(1s);
+  event_bus->fire_event(stop_ev);
+  running.get();
+  REQUIRE(std::chrono::steady_clock::now() - start >= 5s);
+
+  auto id = container_id.get();
+  REQUIRE_THAT(docker_api.get_logs(id), Catch::Matchers::ContainsSubstring("saved"));
+  REQUIRE(docker_api.remove_by_id(id));
 }
 
 TEST_CASE("Parse nulls in json reply", "[DOCKER]") {

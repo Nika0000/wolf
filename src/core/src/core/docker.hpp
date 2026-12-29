@@ -115,9 +115,10 @@ public:
    * Stops the container
    *
    * https://docs.docker.com/engine/api/v1.30/#tag/Container/operation/ContainerStop
-   * @param timeout_seconds: Number of seconds to wait before killing the container
+   * Returns once the container has exited.
+   * @param timeout_seconds: Number of seconds to wait before killing the container, its StopTimeout when not set
    */
-  bool stop_by_id(std::string_view id, int timeout_seconds = 2) const;
+  bool stop_by_id(std::string_view id, std::optional<int> timeout_seconds = std::nullopt) const;
 
   /**
    * Pauses the container

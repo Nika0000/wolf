@@ -245,20 +245,24 @@ void RunDocker::run(std::string_view session_id,
     }
 
     std::string inspected_hostname = inspected->hostname;
-    this->ev_bus->fire_event(immer::box<events::DockerContainerCreated>{events::DockerContainerCreated{
-        .container_id = container_id,
-        .hostname = inspected->hostname,
-        .session_id = std::string(session_id),
-    }});
+
+    // A stop takes up to the container's StopTimeout: don't hold the thread (and event bus) that asked for it.
+    // Only ask once: StopLobbyEvent can fire twice, and every stop request sends another SIGTERM
+    auto stop_requested = std::make_shared<std::atomic<bool>>(false);
+    auto stop_in_background = [docker_api = this->docker_api, container_id, stop_requested]() {
+      if (!stop_requested->exchange(true)) {
+        std::thread([docker_api, container_id]() { docker_api.stop_by_id(container_id); }).detach();
+      }
+    };
 
     auto delete_requested = std::make_shared<std::atomic<bool>>(false);
     auto terminate_handler = this->ev_bus->register_handler<immer::box<events::StopStreamEvent>>(
-        [session_id, container_id, delete_requested, this](const immer::box<events::StopStreamEvent> &terminate_ev) {
+        [session_id, delete_requested, stop_in_background](const immer::box<events::StopStreamEvent> &terminate_ev) {
           if (terminate_ev->session_id == session_id) {
             if (terminate_ev->delete_container) {
               delete_requested->store(true);
             }
-            docker_api.stop_by_id(container_id);
+            stop_in_background();
           }
         });
 
@@ -277,9 +281,9 @@ void RunDocker::run(std::string_view session_id,
         });
 
     auto terminate_lobby_handler = this->ev_bus->register_handler<immer::box<events::StopLobbyEvent>>(
-        [session_id, container_id, this](const immer::box<events::StopLobbyEvent> &terminate_ev) {
+        [session_id, stop_in_background](const immer::box<events::StopLobbyEvent> &terminate_ev) {
           if (terminate_ev->lobby_id == session_id) {
-            docker_api.stop_by_id(container_id);
+            stop_in_background();
           }
         });
 
@@ -308,6 +312,13 @@ void RunDocker::run(std::string_view session_id,
             }
           }
         });
+
+    // Stop requests wait for this event, so it's only fired once the handlers above can stop the container
+    this->ev_bus->fire_event(immer::box<events::DockerContainerCreated>{events::DockerContainerCreated{
+        .container_id = container_id,
+        .hostname = inspected_hostname,
+        .session_id = std::string(session_id),
+    }});
 
     ContainerStatus status;
     do {

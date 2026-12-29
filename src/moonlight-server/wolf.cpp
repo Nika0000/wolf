@@ -230,14 +230,12 @@ void run() {
     control::run_control(state::get_port(state::CONTROL_PORT), sessions, ev_bus);
   }).detach();
 
-  sessions::setup_idle_timeout_watchdog(local_state->running_sessions, local_state->event_bus);
-
   // RTP
   rtp::start_rtp_ping(state::get_port(state::VIDEO_PING_PORT),
                       state::get_port(state::AUDIO_PING_PORT),
                       local_state->event_bus);
   // Wolf API server
-  auto main_thread = std::thread([local_state, runtime_dir]() { wolf::api::start_server(runtime_dir, local_state); });
+  std::thread([local_state, runtime_dir]() { wolf::api::start_server(runtime_dir, local_state); }).detach();
 
   // mDNS
   if (utils::get_env("WOLF_START_MDNS", "true") == std::string("true")) {
@@ -261,6 +259,9 @@ void run() {
     logs::log(logs::info, "mDNS service disabled via WOLF_START_MDNS");
   }
 
+  // Track the runner containers so that stop requests and shutdown can wait for them to be torn down
+  auto runner_handlers = sessions::setup_runner_handlers(local_state);
+
   auto audio_server = setup_audio_server(local_state->host->host_xdg_runtime_dir, runtime_dir);
   // PulseAudio sink-input router (hostname -> session_id -> virtual_sink_<session>)
   auto pulse_router_state = std::make_shared<audio::PulseAudioRouterState>(audio_server->server);
@@ -269,6 +270,9 @@ void run() {
   auto moonlight_sess_handlers = sessions::setup_moonlight_handlers(local_state, runtime_dir, audio_server);
   // Setup event handlers for player Lobbies
   auto lobbies_handlers = sessions::setup_lobbies_handlers(local_state, runtime_dir, audio_server);
+  // Setup the watchdog that stops sessions past their idle timeout
+  auto idle_watchdog_handlers =
+      sessions::setup_idle_timeout_watchdog(local_state->running_sessions, local_state->event_bus);
 
   // Park the main thread until a termination signal arrives. supervisord sends
   // SIGINT on container stop (stopsignal=INT) and waits stopwaitsecs for us to
@@ -293,8 +297,9 @@ void run() {
 
   // fire_event is synchronous, but container/pipeline teardown can still settle
   // asynchronously; wait (bounded) for the state to drain before we exit.
-  for (int i = 0;
-       i < 100 && (!local_state->running_sessions->load().get().empty() || !local_state->lobbies->load().get().empty());
+  for (int i = 0; i < 100 && (!local_state->running_sessions->load().get().empty() ||
+                              !local_state->lobbies->load().get().empty() ||
+                              !local_state->running_containers->load().get().empty());
        i++) {
     std::this_thread::sleep_for(100ms);
   }

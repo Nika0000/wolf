@@ -203,6 +203,12 @@ struct AppState {
    * A list of all currently running (and paused) streaming sessions
    */
   SessionsAtoms running_sessions;
+
+  /**
+   * container_id -> session (or lobby) id of the runner containers that haven't exited yet
+   */
+  std::shared_ptr<immer::atom<immer::map<std::string, std::string>>> running_containers =
+      std::make_shared<immer::atom<immer::map<std::string, std::string>>>();
 };
 
 const static immer::array<audio::AudioMode> AUDIO_CONFIGURATIONS = {

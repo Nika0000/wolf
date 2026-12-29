@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <curl/curl.h>
+#include <future>
 #include <helpers/tsqueue.hpp>
 #include <rfl/toml.hpp>
 #include <sessions/handlers.hpp>
@@ -388,6 +389,7 @@ TEST_CASE("Sessions APIs", "[API]") {
       .pairing_cache = std::make_shared<immer::atom<immer::map<std::string, state::PairCache>>>(),
       .pairing_atom = std::make_shared<immer::atom<immer::map<std::string, immer::box<events::PairSignal>>>>(),
       .event_bus = event_bus,
+      .lobbies = std::make_shared<immer::atom<immer::vector<events::Lobby>>>(),
       .running_sessions = running_sessions});
 
   auto runtime_dir = api_runtime_dir();
@@ -464,11 +466,64 @@ TEST_CASE("Sessions APIs", "[API]") {
   REQUIRE(response);
   REQUIRE_THAT(response->second, ContainsSubstring("Invalid session_id"));
 
-  // Test that we can stop a session
-  auto stop_request = StreamSessionStopRequest{.session_id = session_id};
-  response = req(curl.get(), HTTPMethod::POST, "http://localhost/api/v1/sessions/stop", rfl::json::write(stop_request));
+  // Test that we can stop a session, the reply is held until its runner container has exited,
+  // and the one of the lobby that it leaves empty
+  events::Lobby lobby{.id = "lobby",
+                      .name = "test_lobby",
+                      .started_by_profile_id = "test_profile",
+                      .multi_user = false,
+                      .stop_when_everyone_leaves = true};
+  lobby.connected_sessions->update(
+      [&](const auto &connected) { return connected.push_back(immer::box<std::string>{session_id}); });
+  app_state->lobbies->update([&](const auto &lobbies) { return lobbies.push_back(lobby); });
+  auto lobbies_handlers = wolf::core::sessions::setup_lobbies_handlers(app_state, runtime_dir, {});
+
+  auto runner_handlers = wolf::core::sessions::setup_runner_handlers(app_state);
+  event_bus->fire_event(immer::box<events::DockerContainerCreated>{
+      events::DockerContainerCreated{.container_id = "container", .session_id = session_id}});
+  event_bus->fire_event(immer::box<events::DockerContainerCreated>{
+      events::DockerContainerCreated{.container_id = "lobby_container", .session_id = lobby.id}});
+
+  auto stop_curl = curl_ptr(curl_easy_init(), ::curl_easy_cleanup);
+  curl_easy_setopt(stop_curl.get(), CURLOPT_UNIX_SOCKET_PATH, socket_path.c_str());
+  auto stop_request = rfl::json::write(StreamSessionStopRequest{.session_id = session_id});
+  auto stop = std::async(std::launch::async, [&]() {
+    return req(stop_curl.get(), HTTPMethod::POST, "http://localhost/api/v1/sessions/stop", stop_request);
+  });
+  REQUIRE(stop.wait_for(std::chrono::milliseconds(500)) == std::future_status::timeout);
+
+  // Other requests are served in the meantime
+  CHECK(req(curl.get(), HTTPMethod::GET, "http://localhost/api/v1/sessions"));
+
+  event_bus->fire_event(immer::box<events::DockerContainerStopped>{
+      events::DockerContainerStopped{.container_id = "container", .session_id = session_id}});
+  CHECK(stop.wait_for(std::chrono::milliseconds(500)) == std::future_status::timeout);
+
+  event_bus->fire_event(immer::box<events::DockerContainerStopped>{
+      events::DockerContainerStopped{.container_id = "lobby_container", .session_id = lobby.id}});
+  response = stop.get();
   REQUIRE(response);
   REQUIRE_THAT(response->second, Equals("{\"success\":true}"));
+
+  // Test that a stop for an already removed session or lobby waits for its runner container too
+  auto stop_removed = [&](const std::string &url, const std::string &body, const std::string &error) {
+    event_bus->fire_event(immer::box<events::DockerContainerCreated>{
+        events::DockerContainerCreated{.container_id = "removed_container", .session_id = "removed"}});
+    auto held = std::async(std::launch::async, [&]() { return req(stop_curl.get(), HTTPMethod::POST, url, body); });
+    CHECK(held.wait_for(std::chrono::milliseconds(500)) == std::future_status::timeout);
+
+    event_bus->fire_event(immer::box<events::DockerContainerStopped>{
+        events::DockerContainerStopped{.container_id = "removed_container", .session_id = "removed"}});
+    auto reply = held.get();
+    REQUIRE(reply);
+    REQUIRE_THAT(reply->second, ContainsSubstring(error));
+  };
+  stop_removed("http://localhost/api/v1/sessions/stop",
+               rfl::json::write(StreamSessionStopRequest{.session_id = "removed"}),
+               "Invalid session_id");
+  stop_removed("http://localhost/api/v1/lobbies/stop",
+               rfl::json::write(events::StopLobbyEvent{.lobby_id = "removed"}),
+               "Invalid lobby ID");
 }
 
 TEST_CASE("Session APIs without app_id or client_id", "[API]") {
@@ -686,6 +741,10 @@ TEST_CASE("Lobbies APIs", "[API]") {
   }
 
   { // Test stopping the lobby
+    auto runner_handlers = wolf::core::sessions::setup_runner_handlers(app_state);
+    event_bus->fire_event(immer::box<events::DockerContainerCreated>{
+        events::DockerContainerCreated{.container_id = "lobby_container", .session_id = lobby_id}});
+
     auto response = req(curl.get(),
                         HTTPMethod::POST,
                         "http://localhost/api/v1/lobbies/stop",
@@ -694,6 +753,8 @@ TEST_CASE("Lobbies APIs", "[API]") {
     auto error_res = rfl::json::read<GenericSuccessResponse>(response->second).value();
     // We expect this to fail since we don't pass a PIN!
     REQUIRE(!error_res.success);
+    event_bus->fire_event(immer::box<events::DockerContainerStopped>{
+        events::DockerContainerStopped{.container_id = "lobby_container", .session_id = lobby_id}});
     // Now try again with the PIN
     response = req(curl.get(),
                    HTTPMethod::POST,

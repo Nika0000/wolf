@@ -9,6 +9,24 @@
 
 namespace wolf::api {
 
+// Calls on_stopped once these sessions (or lobbies) have no runner container left, without holding an API thread
+static void after_containers_exit(const immer::box<state::AppState> &app_state,
+                                  std::vector<std::string> ids,
+                                  std::function<void()> on_stopped) {
+  std::thread([running = app_state->running_containers, ids = std::move(ids), on_stopped = std::move(on_stopped)]() {
+    auto is_running = [&]() {
+      auto containers = running->load();
+      return std::any_of(containers->begin(), containers->end(), [&](const auto &container) {
+        return std::find(ids.begin(), ids.end(), container.second) != ids.end();
+      });
+    };
+    while (is_running()) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    on_stopped();
+  }).detach();
+}
+
 void UnixSocketServer::endpoint_Events(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket) {
   // curl -N --unix-socket /tmp/wolf.sock http://localhost/api/v1/events
   state_->sockets.push_back(socket);
@@ -546,15 +564,24 @@ void UnixSocketServer::endpoint_StreamSessionStop(const HTTPRequest &req, std::s
     auto sessions = state_->app_state->running_sessions->load();
     const auto &session_id = session.value().session_id;
     if (state::get_session_by_id(sessions.get(), session_id)) {
+      auto lobby = state::get_lobby_by_connected_session(state_->app_state->lobbies->load(), session_id);
       this->state_->app_state->event_bus->fire_event(
           immer::box<events::StopStreamEvent>(events::StopStreamEvent{.session_id = session_id}));
-      auto res = GenericSuccessResponse{.success = true};
-      send_http(socket, 200, rfl::json::write(res));
+      std::vector<std::string> stopping = {session_id};
+      // Leaving can also stop the lobby (stop_when_everyone_leaves), its runner has to exit too
+      if (lobby && !state::get_lobby_by_id(state_->app_state->lobbies->load(), lobby->id)) {
+        stopping.push_back(lobby->id);
+      }
+      after_containers_exit(state_->app_state, stopping, [this, socket]() {
+        send_http(socket, 200, rfl::json::write(GenericSuccessResponse{.success = true}));
+      });
       return;
     } else {
       logs::log(logs::warning, "[API] Invalid session_id: {}", session.value().session_id);
-      auto res = GenericErrorResponse{.error = "Invalid session_id"};
-      send_http(socket, 500, rfl::json::write(res));
+      // Moonlight's Quit removes the session while its runner is still shutting down
+      after_containers_exit(state_->app_state, {session_id}, [this, socket]() {
+        send_http(socket, 500, rfl::json::write(GenericErrorResponse{.error = "Invalid session_id"}));
+      });
     }
   } else {
     logs::log(logs::warning, "[API] Invalid event: {} - {}", req.body, session.error().what());
@@ -613,36 +640,16 @@ void UnixSocketServer::endpoint_AppStateDelete(const HTTPRequest &req, std::shar
   // Ask the runner to tear down and force-remove the container; running_sessions is updated by the
   // existing StopStreamEvent handler, and docker.cpp only fires DockerContainerStopped once any
   // requested removal has completed, so we wait for that to delete the on-disk state folder.
-  auto stopped_promise = std::make_shared<std::promise<void>>();
-  auto stopped_future = stopped_promise->get_future();
-  auto stopped_handler = state_->app_state->event_bus->register_handler<immer::box<events::DockerContainerStopped>>(
-      [session_id, stopped_promise](const immer::box<events::DockerContainerStopped> &ev) {
-        if (ev->session_id == session_id) {
-          stopped_promise->set_value();
-        }
-      });
-
   state_->app_state->event_bus->fire_event(
       immer::box<events::StopStreamEvent>(events::StopStreamEvent{.session_id = session_id, .delete_container = true}));
 
-  std::thread([this,
-               session_id,
-               state_folder,
-               stopped_future = std::move(stopped_future),
-               stopped_handler = std::move(stopped_handler)]() mutable {
-    // Bounded: runners that never fire DockerContainerStopped (e.g. a plain process runner) would
-    // otherwise leave this thread, and the state folder, around forever.
-    if (stopped_future.wait_for(std::chrono::seconds(25)) != std::future_status::ready) {
-      logs::log(logs::warning, "[API] Timed out waiting for session {} to stop, deleting its state anyway", session_id);
-    }
-    stopped_handler.unregister();
-
+  after_containers_exit(state_->app_state, {session_id}, [state_folder]() {
     try {
       std::filesystem::remove_all(state_folder);
     } catch (const std::filesystem::filesystem_error &e) {
       logs::log(logs::warning, "[API] Failed to remove state folder {}: {}", state_folder, e.what());
     }
-  }).detach();
+  });
 
   send_http(socket, 200, rfl::json::write(GenericSuccessResponse{.success = true}));
 }
@@ -874,11 +881,19 @@ void UnixSocketServer::endpoint_LobbyStop(const wolf::api::HTTPRequest &req, std
   if (event) {
     auto lobbies = this->state_->app_state->lobbies->load();
     if (auto err = check_lobby_pin(lobbies.get(), event->lobby_id, event->pin)) {
-      send_http(socket, 500, rfl::json::write(GenericErrorResponse{.error = err.value()}));
+      std::vector<std::string> stopping;
+      if (!state::get_lobby_by_id(lobbies.get(), event->lobby_id)) {
+        stopping.push_back(event->lobby_id);
+      }
+      after_containers_exit(state_->app_state, stopping, [this, socket, error = err.value()]() {
+        send_http(socket, 500, rfl::json::write(GenericErrorResponse{.error = error}));
+      });
       return;
     }
     state_->app_state->event_bus->fire_event(immer::box<events::StopLobbyEvent>(event.value()));
-    send_http(socket, 200, rfl::json::write(GenericSuccessResponse{}));
+    after_containers_exit(state_->app_state, {event.value().lobby_id}, [this, socket]() {
+      send_http(socket, 200, rfl::json::write(GenericSuccessResponse{}));
+    });
   } else {
     logs::log(logs::warning, "[API] Invalid event: {} - {}", req.body, event.error().what());
     send_http(socket, 500, rfl::json::write(GenericErrorResponse{.error = event.error().what()}));
