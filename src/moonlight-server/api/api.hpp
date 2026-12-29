@@ -136,11 +136,18 @@ struct StreamSessionCreateRequest {
   rfl::Description<"Client ID (optional, will create dummy client if not provided)", std::optional<std::string>>
       client_id;
   rfl::Description<"App state folder (optional)", std::optional<std::string>> app_state_folder;
+  rfl::Description<"How the session reaches its client: 'moonlight' (default) or 'webrtc'. A webrtc session is "
+                   "created without pairing and is reached with the returned webrtc_token",
+                   std::optional<std::string>>
+      transport;
 };
 
 struct StreamSessionCreated {
   bool success = true;
   std::string session_id;
+  rfl::Description<"Bearer token for the WebRTC signaling endpoint, only set for webrtc sessions",
+                   std::optional<std::string>>
+      webrtc_token;
 };
 
 using StreamSessionAddRequest = rfl::Reflector<events::StreamSession>::ReflType;

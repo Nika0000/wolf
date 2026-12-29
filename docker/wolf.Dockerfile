@@ -18,6 +18,7 @@ RUN dnf install -y \
     wayland-devel libinput-devel libxkbcommon-devel mesa-libgbm-devel \
     libcurl-devel \
     openssl-devel \
+    libnice-devel \
     libevdev-devel \
     pulseaudio-libs-devel \
     libunwind-devel \
@@ -77,6 +78,8 @@ FROM $BASE_IMAGE AS runner
 RUN dnf install -y \
     ca-certificates \
     openssl-libs \
+    libnice \
+    libsrtp \
     libicu \
     libevdev \
     systemd-libs \

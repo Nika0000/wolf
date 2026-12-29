@@ -17,6 +17,7 @@ add_subdirectory(crypto)
 target_sources(moonlight
         PRIVATE
         moonlight.cpp
+        moonlight/webrtc.cpp
 
         PUBLIC
         ${HEADER_LIST})
