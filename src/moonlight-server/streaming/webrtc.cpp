@@ -103,6 +103,7 @@ std::string finalize_answer(std::string_view sdp, std::string_view app_name, con
 #ifdef WOLF_WEBRTC_ENABLED
 
 constexpr guint ICE_GATHERING_TIMEOUT_MS = 4000;
+constexpr gint64 ICE_CONNECT_TIMEOUT_US = 30 * G_USEC_PER_SEC;
 constexpr gint64 ICE_DISCONNECT_GRACE_US = 10 * G_USEC_PER_SEC;
 constexpr std::string_view CONTROL_CHANNEL_PREFIX = "moonlight.control";
 
@@ -112,15 +113,22 @@ bool is_available() {
     for (const auto *element : {"webrtcbin", "nicesrc", "dtlssrtpenc", "sctpenc"}) {
       auto factory = gst_element_factory_find(element);
       if (!factory) {
-        logs::log(logs::warning, "WebRTC streaming disabled: GStreamer element {} not found", element);
+        logs::log(logs::warning, "[WEBRTC] Streaming disabled: GStreamer element {} not found", element);
         return false;
       }
       gst_object_unref(factory);
     }
-    register_playout_delay_extension();
     return true;
   }();
   return available;
+}
+
+/**
+ * webrtcbin is not a sink element, so an EOS event sent into the producers never makes the pipeline post EOS on its
+ * bus. Post it ourselves: the bus watch installed by run_pipeline then quits the main loop.
+ */
+static void end_pipeline(GstElement *pipeline) {
+  gst_element_post_message(pipeline, gst_message_new_eos(GST_OBJECT(pipeline)));
 }
 
 struct Peer::Impl : std::enable_shared_from_this<Peer::Impl> {
@@ -132,7 +140,7 @@ struct Peer::Impl : std::enable_shared_from_this<Peer::Impl> {
   GstElement *pipeline = nullptr;      // not owned, valid while the pipeline runs
   GMainContext *context = nullptr;     // not owned, the context of the pipeline's main loop
   std::vector<GSource *> sources;      // idle/timeout sources attached to `context`
-  GSource *disconnect_timer = nullptr; // also in `sources`, armed while ICE is disconnected
+  GSource *disconnect_timer = nullptr; // also in `sources`, armed until connected and while ICE is disconnected
 
   std::mutex mutex; // guards the GStreamer element handles below
   GstElement *webrtc = nullptr;
@@ -148,12 +156,11 @@ struct Peer::Impl : std::enable_shared_from_this<Peer::Impl> {
     }
   }
 
-  /** A failed negotiation: report it and wind the pipeline down */
   void fail(std::string_view reason) {
     logs::log(logs::warning, "[WEBRTC] Session {}: {}", params.session.session_id, reason);
     answer(std::nullopt);
     if (pipeline) {
-      gst_element_send_event(pipeline, gst_event_new_eos());
+      end_pipeline(pipeline);
     }
   }
 
@@ -206,11 +213,25 @@ struct Peer::Impl : std::enable_shared_from_this<Peer::Impl> {
       packets = diff(keys, state->keys);
       keys = state->keys;
     }
+    handle_packets(packets, feedback);
+  }
+
+  /** Requires `input_mutex` */
+  void handle_packets(std::vector<moonlight::webrtc::InputPacket> &packets,
+                      const control::ControlFeedbackFn &feedback) {
     for (auto &packet : packets) {
       control::handle_input(params.session,
                             feedback,
                             reinterpret_cast<moonlight::control::pkts::INPUT_PKT *>(packet.bytes.data()));
     }
+  }
+
+  /** Keys and buttons still held when the browser goes away would stay pressed in the compositor */
+  void release_held_input() {
+    std::lock_guard lock(input_mutex);
+    auto packets = moonlight::webrtc::diff(keys, {});
+    handle_packets(packets, {});
+    keys = {};
   }
 
   /** The client opens `moonlight.control.*` channels, our own `moonlight.control` is also read from */
@@ -249,6 +270,10 @@ static void on_control_open(GstWebRTCDataChannel *, gpointer user_data) {
 }
 
 void Peer::Impl::handle_control_open() {
+  g_source_set_ready_time(disconnect_timer, -1);
+  // As an ENet connect for Moonlight: restarts the idle countdown of a resumed session
+  params.session.event_bus->fire_event(
+      immer::box<events::ResumeStreamEvent>(events::ResumeStreamEvent{.session_id = params.session.session_id}));
   if (params.offer.hdr) {
     // HdrMode without metadata: 0x010e, length 1, enabled
     const char hdr_mode[] = {0x0e, 0x01, 0x01, 0x00, 0x01};
@@ -293,14 +318,6 @@ static void check_gathering_complete(Peer::Impl *impl) {
   }
 }
 
-/**
- * webrtcbin is not a sink element, so an EOS event sent into the producers never makes the pipeline post EOS on its
- * bus. Post it ourselves: the bus watch installed by run_pipeline then quits the main loop.
- */
-static void end_pipeline(GstElement *pipeline) {
-  gst_element_post_message(pipeline, gst_message_new_eos(GST_OBJECT(pipeline)));
-}
-
 static void on_ice_gathering_state(GObject *, GParamSpec *, gpointer user_data) {
   check_gathering_complete(static_cast<Peer::Impl *>(user_data));
 }
@@ -313,18 +330,8 @@ static std::string enum_nick(GType type, gint value) {
   return nick;
 }
 
-static void on_connection_state(GObject *object, GParamSpec *, gpointer user_data) {
-  auto impl = static_cast<Peer::Impl *>(user_data);
-  GstWebRTCPeerConnectionState state;
-  g_object_get(object, "connection-state", &state, nullptr);
-  logs::log(logs::debug,
-            "[WEBRTC] Session {}: connection state {}",
-            impl->params.session.session_id,
-            enum_nick(GST_TYPE_WEBRTC_PEER_CONNECTION_STATE, state));
-}
-
 static void pause_lost_session(Peer::Impl *impl) {
-  logs::log(logs::debug, "[WEBRTC] Session {}: ICE connection lost, pausing", impl->params.session.session_id);
+  logs::log(logs::debug, "[WEBRTC] Session {}: no ICE connection, pausing", impl->params.session.session_id);
   impl->params.session.event_bus->fire_event(
       immer::box<events::PauseStreamEvent>(events::PauseStreamEvent{.session_id = impl->params.session.session_id}));
 }
@@ -358,10 +365,11 @@ static void on_ice_connection_state(GObject *object, GParamSpec *, gpointer user
             "[WEBRTC] Session {}: ICE connection state {}",
             impl->params.session.session_id,
             enum_nick(GST_TYPE_WEBRTC_ICE_CONNECTION_STATE, state));
-  g_source_set_ready_time(
-      impl->disconnect_timer,
-      state == GST_WEBRTC_ICE_CONNECTION_STATE_DISCONNECTED ? g_get_monotonic_time() + ICE_DISCONNECT_GRACE_US : -1);
-  if (state == GST_WEBRTC_ICE_CONNECTION_STATE_FAILED) {
+  if (state == GST_WEBRTC_ICE_CONNECTION_STATE_DISCONNECTED) {
+    g_source_set_ready_time(impl->disconnect_timer, g_get_monotonic_time() + ICE_DISCONNECT_GRACE_US);
+  } else if (state == GST_WEBRTC_ICE_CONNECTION_STATE_CONNECTED || state == GST_WEBRTC_ICE_CONNECTION_STATE_COMPLETED) {
+    g_source_set_ready_time(impl->disconnect_timer, -1);
+  } else if (state == GST_WEBRTC_ICE_CONNECTION_STATE_FAILED) {
     pause_lost_session(impl);
   }
 }
@@ -415,6 +423,8 @@ static void on_remote_description_set(GstPromise *promise, gpointer user_data) {
 
 static gboolean start_negotiation(gpointer user_data) {
   auto impl = static_cast<Peer::Impl *>(user_data);
+  // With trickle ICE, ICE may wait forever for a browser that never sends a candidate
+  g_source_set_ready_time(impl->disconnect_timer, g_get_monotonic_time() + ICE_CONNECT_TIMEOUT_US);
   GstSDPMessage *sdp = nullptr;
   gst_sdp_message_new(&sdp);
   auto &offer = impl->params.offer_sdp;
@@ -576,7 +586,6 @@ void start_streaming_webrtc(const std::shared_ptr<Peer> &peer,
     g_signal_connect(webrtc, "on-data-channel", G_CALLBACK(on_data_channel), &impl);
     g_signal_connect(webrtc, "notify::ice-gathering-state", G_CALLBACK(on_ice_gathering_state), &impl);
     g_signal_connect(webrtc, "notify::ice-connection-state", G_CALLBACK(on_ice_connection_state), &impl);
-    g_signal_connect(webrtc, "notify::connection-state", G_CALLBACK(on_connection_state), &impl);
 
     // The negotiation runs inside the main loop, once the pipeline is playing
     auto idle = g_idle_source_new();
@@ -639,6 +648,8 @@ void start_streaming_webrtc(const std::shared_ptr<Peer> &peer,
                                                               std::move(switch_producer_handler),
                                                               std::move(stop_handler)};
   });
+
+  impl.release_held_input();
 
   // The pipeline is gone: nothing may touch its elements anymore, and a pending offer will never be answered
   for (auto source : impl.sources) {

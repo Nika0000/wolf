@@ -12,6 +12,19 @@ namespace moonlight::webrtc {
 static constexpr std::string_view ATTR_PREFIX = "a=x-moonlight-";
 
 /**
+ * Takes the first line off `text`, without its terminator
+ */
+static std::string_view next_line(std::string_view &text) {
+  auto eol = text.find('\n');
+  auto line = text.substr(0, eol);
+  text = eol == std::string_view::npos ? std::string_view{} : text.substr(eol + 1);
+  if (!line.empty() && line.back() == '\r') {
+    line.remove_suffix(1);
+  }
+  return line;
+}
+
+/**
  * Strict decimal u32: no sign, no whitespace, no trailing characters
  */
 static std::optional<std::uint32_t> parse_u32(std::string_view text) {
@@ -56,12 +69,7 @@ std::optional<OfferParams> parse_offer(std::string_view sdp) {
   bool has_app_id = false, has_mode = false, has_bitrate = false;
 
   while (!sdp.empty()) {
-    auto eol = sdp.find('\n');
-    auto line = sdp.substr(0, eol);
-    sdp = eol == std::string_view::npos ? std::string_view{} : sdp.substr(eol + 1);
-    if (!line.empty() && line.back() == '\r') {
-      line.remove_suffix(1);
-    }
+    auto line = next_line(sdp);
     if (!line.starts_with(ATTR_PREFIX)) {
       continue;
     }
@@ -393,7 +401,6 @@ std::vector<InputPacket> diff(const KeyBitmap &prev, const KeyBitmap &next) {
   return out;
 }
 
-namespace {
 struct RtpMap {
   std::string media;
   std::uint8_t pt;
@@ -402,16 +409,11 @@ struct RtpMap {
   std::string fmtp;
 };
 
-std::vector<RtpMap> parse_rtpmaps(std::string_view sdp) {
+static std::vector<RtpMap> parse_rtpmaps(std::string_view sdp) {
   std::vector<RtpMap> maps;
   std::string media;
   while (!sdp.empty()) {
-    auto eol = sdp.find('\n');
-    auto line = sdp.substr(0, eol);
-    sdp = eol == std::string_view::npos ? std::string_view{} : sdp.substr(eol + 1);
-    if (!line.empty() && line.back() == '\r') {
-      line.remove_suffix(1);
-    }
+    auto line = next_line(sdp);
     if (line.starts_with("m=")) {
       media = std::string(line.substr(2, line.find(' ') - 2));
     } else if (line.starts_with("a=rtpmap:")) {
@@ -442,11 +444,10 @@ std::vector<RtpMap> parse_rtpmaps(std::string_view sdp) {
   return maps;
 }
 
-bool has_packetization_mode_1(std::string fmtp) {
+static bool has_packetization_mode_1(std::string fmtp) {
   fmtp.erase(std::remove(fmtp.begin(), fmtp.end(), ' '), fmtp.end());
   return (";" + fmtp + ";").find(";packetization-mode=1;") != std::string::npos;
 }
-} // namespace
 
 std::optional<MediaSelection> select_media(std::string_view offer_sdp,
                                            std::optional<std::uint32_t> preferred_codec,
@@ -514,12 +515,7 @@ std::vector<TrickleCandidate> parse_trickle_candidates(std::string_view sdpfrag)
   std::vector<TrickleCandidate> candidates;
   std::optional<std::uint32_t> mline;
   while (!sdpfrag.empty()) {
-    auto eol = sdpfrag.find('\n');
-    auto line = sdpfrag.substr(0, eol);
-    sdpfrag = eol == std::string_view::npos ? std::string_view{} : sdpfrag.substr(eol + 1);
-    if (!line.empty() && line.back() == '\r') {
-      line.remove_suffix(1);
-    }
+    auto line = next_line(sdpfrag);
     if (line.starts_with("m=")) {
       mline = mline ? *mline + 1 : 0;
     } else if (line.starts_with("a=candidate:")) {

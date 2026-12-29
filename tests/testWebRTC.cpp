@@ -205,7 +205,7 @@ TEST_CASE("WebRTC input sizes match the INPUT_PKT structs", "[WEBRTC]") {
   REQUIRE(min_size(UTF8_TEXT) == sizeof(INPUT_PKT) + 1);
 }
 
-// Trimmed from the shape of a Chrome offer (hand-written: no real captured Chrome/Firefox offers are available here)
+// Hand-written after the shape of a Chrome offer
 static const std::string CHROME_OFFER =
     "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n"
     "m=audio 9 UDP/TLS/RTP/SAVPF 111 63\r\n"
@@ -448,8 +448,6 @@ TEST_CASE("WebRTC HTTP helpers", "[WEBRTC]") {
 #include <gst/webrtc/webrtc.h>
 #include <thread>
 
-namespace {
-
 struct LoopbackClient {
   GstElement *pipeline = nullptr;
   GstElement *webrtc = nullptr;
@@ -465,12 +463,12 @@ struct LoopbackClient {
   }
 };
 
-GstPadProbeReturn count_buffers(GstPad *, GstPadProbeInfo *, gpointer data) {
+static GstPadProbeReturn count_buffers(GstPad *, GstPadProbeInfo *, gpointer data) {
   static_cast<std::atomic<int> *>(data)->fetch_add(1);
   return GST_PAD_PROBE_OK;
 }
 
-void on_client_pad_added(GstElement *, GstPad *pad, gpointer data) {
+static void on_client_pad_added(GstElement *, GstPad *pad, gpointer data) {
   auto *client = static_cast<LoopbackClient *>(data);
   if (GST_PAD_DIRECTION(pad) != GST_PAD_SRC) {
     return;
@@ -490,7 +488,7 @@ void on_client_pad_added(GstElement *, GstPad *pad, gpointer data) {
   gst_pad_link(pad, gst_element_get_static_pad(sink, "sink"));
 }
 
-void on_client_data_channel(GstElement *, GObject *channel, gpointer data) {
+static void on_client_data_channel(GstElement *, GObject *channel, gpointer data) {
   gchar *label = nullptr;
   g_object_get(channel, "label", &label, nullptr);
   if (label && std::string(label) == "moonlight.control") {
@@ -499,7 +497,7 @@ void on_client_data_channel(GstElement *, GObject *channel, gpointer data) {
   g_free(label);
 }
 
-std::string sdp_of_promise_reply(GstPromise *promise, const char *field) {
+static std::string sdp_of_promise_reply(GstPromise *promise, const char *field) {
   auto reply = gst_promise_get_reply(promise);
   GstWebRTCSessionDescription *desc = nullptr;
   gst_structure_get(reply, field, GST_TYPE_WEBRTC_SESSION_DESCRIPTION, &desc, nullptr);
@@ -510,7 +508,7 @@ std::string sdp_of_promise_reply(GstPromise *promise, const char *field) {
   return res;
 }
 
-bool wait_for(const std::function<bool()> &cond, std::chrono::seconds timeout) {
+static bool wait_for(const std::function<bool()> &cond, std::chrono::seconds timeout) {
   auto deadline = std::chrono::steady_clock::now() + timeout;
   while (std::chrono::steady_clock::now() < deadline) {
     if (cond()) {
@@ -520,8 +518,6 @@ bool wait_for(const std::function<bool()> &cond, std::chrono::seconds timeout) {
   }
   return cond();
 }
-
-} // namespace
 
 TEST_CASE("WebRTC loopback pipeline", "[WEBRTC][GSTPlugin]") {
   gst_init(nullptr, nullptr);
@@ -619,6 +615,10 @@ TEST_CASE("WebRTC loopback pipeline", "[WEBRTC][GSTPlugin]") {
       "stream-sync=restart-ts max-buffers=3 leaky-type=downstream ! audioconvert ! audioresample ! "
       "opusenc frame-size=10 ! rtpopuspay pt={audio_pt} ! wolf_webrtc.";
 
+  std::atomic<bool> resumed = false;
+  auto resume_handler = event_bus->register_handler<immer::box<events::ResumeStreamEvent>>(
+      [&](const immer::box<events::ResumeStreamEvent> &ev) { resumed = ev->session_id == "9001"; });
+
   auto peer = std::make_shared<streaming::webrtc::Peer>();
   std::promise<std::optional<std::string>> answer;
   auto answer_future = answer.get_future();
@@ -651,8 +651,34 @@ TEST_CASE("WebRTC loopback pipeline", "[WEBRTC][GSTPlugin]") {
   CHECK(client.video_packets > 10);
   CHECK(client.audio_packets > 10);
   CHECK(wait_for([&] { return client.control_channel.load(); }, std::chrono::seconds(5)));
+  CHECK(wait_for([&] { return resumed.load(); }, std::chrono::seconds(5)));
+
+  auto channel_open = wait_for(
+      [&] {
+        GstWebRTCDataChannelState state;
+        g_object_get(client_channel, "ready-state", &state, nullptr);
+        return state == GST_WEBRTC_DATA_CHANNEL_STATE_OPEN;
+      },
+      std::chrono::seconds(5));
+  CHECK(channel_open);
+
+  auto last_input = params.session.last_input_at_ns;
+  auto before_press = last_input->load();
+  if (channel_open) { // sending on a channel that isn't open crashes
+    // WebState with 'W' held: type, payload length, sequence number 1, key bitmap
+    std::array<std::uint8_t, 38> web_state = {0x01, 0x70, 34, 0, 0, 1};
+    web_state[6 + ('W' - 1) / 8] = 1 << (('W' - 1) % 8);
+    auto bytes = g_bytes_new(web_state.data(), web_state.size());
+    g_signal_emit_by_name(client_channel, "send-data", bytes);
+    g_bytes_unref(bytes);
+  }
+  CHECK(wait_for([&] { return last_input->load() != before_press; }, std::chrono::seconds(5)));
+  auto pressed_at = last_input->load();
 
   stop_server();
+  // The key that was still held gets released, which is handled as any other input
+  CHECK(last_input->load() > pressed_at);
+  g_object_unref(client_channel);
   gst_element_set_state(producers, GST_STATE_NULL);
   gst_object_unref(producers);
 }

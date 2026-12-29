@@ -139,9 +139,6 @@ std::optional<events::StreamSession> start_or_resume_session(const immer::box<st
       return std::nullopt;
     }
     logs::log(logs::info, "[WEBRTC] Client already has a running session, resuming {}", existing->session_id);
-    // The previous consumer may still be around if the browser vanished without a DELETE
-    state->event_bus->fire_event(
-        immer::box<events::PauseStreamEvent>(events::PauseStreamEvent{.session_id = existing->session_id}));
     return existing;
   }
 
@@ -226,6 +223,7 @@ void post_offer(const Response<T> &resp,
   auto client_id = state::get_client_id(*client);
   auto id = new_stream_id(streams);
   auto peer = std::make_shared<streaming::webrtc::Peer>();
+  auto previous = streams->load();
   streams->update([&](const immer::map<std::uint32_t, Stream> &current) {
     auto updated = current.transient();
     for (const auto &[key, stream] : current) {
@@ -236,6 +234,15 @@ void post_offer(const Response<T> &resp,
     updated.set(id, Stream{.session_id = session->session_id, .client_id = client_id, .peer = peer});
     return updated.persistent();
   });
+
+  // Its consumer may still be running if the browser vanished without a DELETE. Not on a first connect: a pause
+  // would take a session created through the API out of its lobby
+  if (std::any_of(previous->begin(), previous->end(), [&](const auto &entry) {
+        return entry.second.session_id == session->session_id;
+      })) {
+    state->event_bus->fire_event(
+        immer::box<events::PauseStreamEvent>(events::PauseStreamEvent{.session_id = session->session_id}));
+  }
 
   auto answer = std::make_shared<boost::promise<std::optional<std::string>>>();
   auto answer_future = answer->get_future();
@@ -251,9 +258,12 @@ void post_offer(const Response<T> &resp,
                                                               .answer = answer}));
 
   auto fail = [&](StatusCode status, std::string_view message) {
-    streams->update([id](const immer::map<std::uint32_t, Stream> &current) { return current.erase(id); });
-    state->event_bus->fire_event(
-        immer::box<events::PauseStreamEvent>(events::PauseStreamEvent{.session_id = session->session_id}));
+    // A newer offer may have replaced this stream, pausing would then end its consumer
+    if (streams->load()->find(id)) {
+      streams->update([id](const immer::map<std::uint32_t, Stream> &current) { return current.erase(id); });
+      state->event_bus->fire_event(
+          immer::box<events::PauseStreamEvent>(events::PauseStreamEvent{.session_id = session->session_id}));
+    }
     reply<T>(resp, req, settings, status, message);
   };
   if (answer_future.wait_for(boost::chrono::seconds(ANSWER_TIMEOUT.count())) != boost::future_status::ready) {

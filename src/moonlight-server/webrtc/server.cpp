@@ -4,12 +4,15 @@
 namespace wolf::webrtc {
 
 constexpr int IO_THREADS = 4; // POST waits for the answer while other requests keep being served
+// SDP offers are a few KiB, and pairing requests are unauthenticated: don't buffer whatever is sent
+constexpr std::size_t MAX_REQUEST_SIZE = 64 * 1024;
 
 template <class Server>
 static void start(Server &server, const immer::box<state::AppState> &state, const Settings &settings) {
   server.config.port = settings.port;
   server.config.address = "0.0.0.0";
   server.config.thread_pool_size = IO_THREADS;
+  server.config.max_request_streambuf_size = MAX_REQUEST_SIZE;
 
   auto streams = std::make_shared<immer::atom<immer::map<std::uint32_t, Stream>>>();
   register_endpoints(server, state, settings, streams);

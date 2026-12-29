@@ -207,15 +207,15 @@ starting `f4` is High 4:4:4 (`H264_HIGH8_444`). H265 `profile-id=1` is Main, `2`
 is Main8, `2` is High8_444.
 
 |Audio
-|Opus, 48 kHz, 2 channels, `minptime=10;useinbandfec=1`, `nack` feedback. Upstream registers PT 111; Wolf reads
-the offer's payload type instead.
+|Opus, 48 kHz, 2 channels, `minptime=10;useinbandfec=1`. Upstream registers PT 111 with `nack` feedback; Wolf reads
+the offer's payload type instead and does not configure retransmission.
 
 |Playout delay
 |RTP header extension `http://www.webrtc.org/experiments/rtp-hdrext/playout-delay` with min = max = 0, on audio
 and video.
 
 |FlexFEC
-|Optional `flexfec-03`, PT 49, clock 90000, `repair-window=10000000`, 1 FEC packet per 5 media packets (20%).
+|Optional upstream (`flexfec-03`, PT 49, 20%). Wolf does not send it.
 
 |HDR
 |Upstream registers the colour-space header extension but does not send it; Wolf matches that. HDR is signalled
@@ -233,8 +233,8 @@ by the `HdrMode` control packet.
 
 |`moonlight.control`
 |server
-|Reliable, ordered. Carries all server-to-browser feedback (rumble, `HdrMode`, termination) and is also read for
-client packets.
+|Reliable, ordered. Carries all server-to-browser feedback (rumble, `HdrMode`) and is also read for client
+packets.
 
 |`moonlight.control.mouseAbsolute`
 |browser
@@ -261,9 +261,9 @@ client packets.
 |Unordered, `maxRetransmits: 0`.
 |===
 
-The server accepts any channel whose label starts with `moonlight.control.` and processes every message from
+The server accepts any channel whose label starts with `moonlight.control` and processes every message from
 all of them identically. Messages are binary; text messages are ignored with a warning. The browser drops
-packets when `bufferedAmount` exceeds its threshold. Server sends wait until the channel leaves `Connecting`.
+packets when `bufferedAmount` exceeds its threshold. The server drops feedback while its channel is not open.
 
 == Control packet framing
 
@@ -287,7 +287,7 @@ Type ids used on this transport:
 |Input data |`0x0206` |client to server |Same bytes as Wolf's `INPUT_PKT` family, see below.
 |Request IDR |`0x0302` |client to server |Payload `00 00`. Wolf's `IDR_FRAME`.
 |Rumble data |`0x010b` |server to client |Wolf's `RUMBLE_DATA`.
-|Termination |`0x0109` |server to client |Wolf's `TERMINATION`.
+|Termination |`0x0109` |server to client |Wolf's `TERMINATION`. Wolf does not send it on this transport.
 |HDR mode |`0x010e` |server to client |Wolf's `HDR_MODE`.
 |Rumble triggers |`0x5500` |server to client |Wolf's `RUMBLE_TRIGGERS`.
 |Motion event |`0x5501` |server to client |Wolf's `MOTION_EVENT`.
@@ -353,8 +353,8 @@ Conversions Wolf must apply:
 `09 01 | 04 00 | 80 03 00 23`; short code `2`: `09 01 | 02 00 | 00 02`. Verified.
 |===
 
-Per the plan, HDR is only signalled by `HdrMode` (no colour-space extension). Later media work emits `HdrMode`
-once after the data channel opens when the client requested HDR and the encoder is in an HDR mode.
+HDR is only signalled by `HdrMode` (no colour-space extension): Wolf sends it once, when its control channel
+opens, if the offer asked for HDR.
 
 == `WebState` (`0x7001`)
 
@@ -460,8 +460,10 @@ Expected diffs:
 . The consumer is one pipeline with `interpipesrc_{session_id}_video`, `interpipesrc_{session_id}_audio` and a
   `webrtcbin`, so pause, stop and switch-producer handlers act on it unchanged. The answer contains every server
   ICE candidate (gathering completes before the answer is returned).
-. ICE `failed`, ICE `disconnected` for 10 seconds, and signaling `DELETE` fire `PauseStreamEvent`; the session can be resumed by a later
-  `POST`. `StopStreamEvent` tears everything down as for Moonlight.
+. ICE `failed`, ICE `disconnected` for 10 seconds, no connection within 30 seconds of the offer and signaling
+  `DELETE` fire `PauseStreamEvent`; the session can be resumed by a later `POST`. The control channel opening
+  fires `ResumeStreamEvent`, and keys or buttons still held when the consumer ends are released.
+  `StopStreamEvent` tears everything down as for Moonlight.
 . The RTSP, ENet and API code ignore sessions whose transport is `WEBRTC` where they are transport specific.
 
 Settings come from `WOLF_WEBRTC_*` environment variables, see xref:user:webrtc.adoc[]. Bearer tokens are stored as
@@ -470,7 +472,4 @@ SHA-256 hashes in `PairedClient::web_token_hash`.
 == Known limitations
 
 No adaptive bitrate (REMB/TWCC to encoder bitrate needs a new event), no HDR/colorspace extension, stereo audio
-only, no WebSocket/WebCodecs fallback, no cookie authentication.
-
-* `ControlPacket::MAX_SIZE` in the crate is a send-buffer size, not a wire limit; Wolf derives its own limits from
-  its packet structs.
+only, no WebSocket/WebCodecs fallback, no cookie authentication, no rate limit on pairing requests.
