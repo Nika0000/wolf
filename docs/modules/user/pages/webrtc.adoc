@@ -12,7 +12,8 @@ NOTE: Wolf only provides the server side. You need a client that speaks this sig
 Native WebRTC is opt-in: set `WOLF_WEBRTC_ENABLED=true` to start the browser server. It is built when the
 `WOLF_WEBRTC` CMake option is `ON` (the default on Linux) and needs the `webrtcbin` GStreamer element at
 runtime (it ships with `gst-plugins-bad` and needs `libnice`).
-Without them Wolf logs that WebRTC is unavailable and keeps working as a Moonlight server.
+Without them Wolf logs that WebRTC is unavailable and keeps working as a Moonlight server. With OpenSSL 4,
+GStreamer older than 1.28.6 also fails the DTLS handshake.
 
 == Configuration
 

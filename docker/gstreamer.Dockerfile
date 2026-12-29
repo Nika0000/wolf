@@ -1,9 +1,9 @@
 ARG BASE_IMAGE=ghcr.io/games-on-whales/gpu-drivers:2025.05
 FROM $BASE_IMAGE AS builder
 
-ARG GSTREAMER_VERSION=1.26.7
+ARG GSTREAMER_VERSION=1.28.10
 ENV GSTREAMER_VERSION=$GSTREAMER_VERSION
-ARG LIBNICE_VERSION=0.1.22
+ARG LIBNICE_VERSION=0.1.23
 ENV LIBNICE_VERSION=$LIBNICE_VERSION
 
 ENV SOURCE_PATH=/sources/
@@ -65,9 +65,8 @@ RUN <<_GSTREAMER_INSTALL
         -Dgst-plugins-bad:sctp=enabled \
         -Dgst-plugins-bad:srtp=enabled \
         -Dgst-plugins-base:gl=enabled  \
-        -Dgstreamer-vaapi:x11=disabled \
         -Dgst-plugins-base:gl_winsys=wayland,egl,gbm,surfaceless  \
-        -Dvaapi=enabled \
+        -Dgst-plugins-bad:va=enabled \
         build
     meson compile -C build
     meson install -C build
