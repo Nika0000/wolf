@@ -4,6 +4,7 @@
 #include <state/config.hpp>
 #include <state/data-structures.hpp>
 #include <state/sessions.hpp>
+#include <streaming/clip.hpp>
 #include <streaming/streaming.hpp>
 
 namespace wolf::core::sessions {
@@ -83,7 +84,8 @@ setup_lobbies_handlers(const immer::box<state::AppState> &app_state,
                           .multi_user = lobby_settings->multi_user,
                           .pin = lobby_settings->pin,
                           .stop_when_everyone_leaves = lobby_settings->stop_when_everyone_leaves,
-                          .runner = lobby_settings->runner});
+                          .runner = lobby_settings->runner,
+                          .runner_state_folder = lobby_settings->runner_state_folder});
         app_state->lobbies->update(
             [lobby](const immer::vector<events::Lobby> &lobbies) { return lobbies.push_back(*lobby); });
 
@@ -247,6 +249,21 @@ setup_lobbies_handlers(const immer::box<state::AppState> &app_state,
         session->producer_id->store(lobby->id);
         app_state->event_bus->fire_event(immer::box<events::SwitchStreamProducerEvents>{
             events::SwitchStreamProducerEvents{.session_id = session->session_id, .interpipe_src_id = lobby->id}});
+
+        // The first to join brings the pipelines, their stream encodes this lobby with the same encoder
+        if (app_state->config->clip && !session->app->h264_clip_gst_pipeline.empty() &&
+            !lobby->clip_recorder_started->exchange(true)) {
+          const auto &state_folder = app_state->host->local_base_state_folder;
+          std::thread(streaming::clip::start_lobby_recorder,
+                      lobby.value(),
+                      session->app,
+                      *app_state->config->clip,
+                      streaming::clip::clips_folder(state_folder,
+                                                    std::filesystem::path(state_folder) / lobby->runner_state_folder),
+                      app_state->event_bus,
+                      app_state->gst_context)
+              .detach();
+        }
         join_lobby_event->error_message.get()->set_value("");
       }));
 

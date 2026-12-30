@@ -7,6 +7,7 @@
 #include <gst-plugin/gstrtpmoonlightpay_audio.hpp>
 #include <gst-plugin/gstrtpmoonlightpay_video.hpp>
 #include <gst-plugin/video.hpp>
+#include <gst-video-context.hpp>
 #include <gst/gst.h>
 #include <gstreamer-1.0/gst/app/gstappsrc.h>
 #include <immer/box.hpp>
@@ -31,6 +32,23 @@ struct WaylandDisplayReady {
   /** Owns wayland_plugin: holders of the element must keep this alive for at least as long */
   gstreamer::gst_element_ptr pipeline;
 };
+
+/** The GPU context that bus_sync_handler shares between the pipelines of a render node */
+struct NeedContextData {
+  const std::string device_path;
+  std::shared_ptr<immer::atom<gst_video_context::gst_context_ptr>> gst_context;
+};
+
+/** `data` is a NeedContextData that has to outlive the pipeline */
+GstBusSyncReply bus_sync_handler(GstBus *bus, GstMessage *msg, gpointer data);
+
+/**
+ * Stops run_pipeline without waiting for an EOS to travel to the sinks: webrtcbin isn't a sink, and an interpipesrc
+ * might not have a producer yet
+ */
+inline void end_pipeline(GstElement *pipeline) {
+  gst_element_post_message(pipeline, gst_message_new_eos(GST_OBJECT(pipeline)));
+}
 
 void start_video_producer(const std::string &session_id,
                           const std::string &buffer_format,

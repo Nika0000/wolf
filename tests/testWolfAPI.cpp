@@ -467,6 +467,25 @@ TEST_CASE("Sessions APIs", "[API]") {
   REQUIRE(response);
   REQUIRE_THAT(response->second, ContainsSubstring("Invalid session_id"));
 
+  // Test that we can save a clip
+  std::string clipped_session;
+  auto clip_handler = event_bus->register_handler<immer::box<events::SaveClipEvent>>(
+      [&](const immer::box<events::SaveClipEvent> &ev) { clipped_session = ev->session_id; });
+  response = req(curl.get(),
+                 HTTPMethod::POST,
+                 "http://localhost/api/v1/sessions/clip",
+                 rfl::json::write(StreamSessionSaveClipRequest{.session_id = session_id}));
+  REQUIRE(response);
+  REQUIRE_THAT(response->second, Equals("{\"success\":true}"));
+  REQUIRE(clipped_session == session_id);
+
+  response = req(curl.get(),
+                 HTTPMethod::POST,
+                 "http://localhost/api/v1/sessions/clip",
+                 rfl::json::write(StreamSessionSaveClipRequest{.session_id = "not-a-session"}));
+  REQUIRE(response);
+  REQUIRE_THAT(response->second, ContainsSubstring("Invalid session_id"));
+
   // Test that we can stop a session, the reply is held until its runner container has exited,
   // and the one of the lobby that it leaves empty
   events::Lobby lobby{.id = "lobby",
@@ -688,8 +707,11 @@ TEST_CASE("Lobbies APIs", "[API]") {
   std::string moonlight_session_id = "test-session-1234";
   { // Test joining a lobby
     // First, create a StreamSession
-    running_sessions->update([moonlight_session_id](const immer::vector<events::StreamSession> &sessions) {
-      return sessions.push_back(events::StreamSession{.session_id = moonlight_session_id, .client_id = 1234});
+    const auto app = state::get_moonlight_profile(config).value()->apps->load()->at(0);
+    running_sessions->update([moonlight_session_id, app](const immer::vector<events::StreamSession> &sessions) {
+      return sessions.push_back(events::StreamSession{.app = std::make_shared<events::App>(*app),
+                                                      .session_id = moonlight_session_id,
+                                                      .client_id = 1234});
     });
     // Then, call the join endpoint
     auto payload =
@@ -775,6 +797,91 @@ TEST_CASE("Lobbies APIs", "[API]") {
 
   // Give it a few seconds to turn down the Gstreamer pipeline
   std::this_thread::sleep_for(std::chrono::milliseconds(500));
+}
+
+TEST_CASE("Clips APIs", "[API]") {
+  auto event_bus = std::make_shared<events::EventBusType>();
+  auto running_sessions = std::make_shared<immer::atom<immer::vector<events::StreamSession>>>();
+  auto config = immer::box<state::Config>(state::load_or_default("config.test.toml", event_bus, running_sessions));
+  auto app_state = immer::box<state::AppState>(state::AppState{
+      .config = config,
+      .host = immer::box<state::Host>(state::Host{.local_base_state_folder = "api_clips_test"}),
+      .pairing_cache = std::make_shared<immer::atom<immer::map<std::string, state::PairCache>>>(),
+      .pairing_atom = std::make_shared<immer::atom<immer::map<std::string, immer::box<events::PairSignal>>>>(),
+      .event_bus = event_bus,
+      .running_sessions = running_sessions});
+
+  // A saved clip, one that's still being written and a file that a clip id must not reach
+  const std::filesystem::path root = "api_clips_test/clips";
+  const auto video = root / "profile/My Game/2026-01-31_18-30-00.000.mp4";
+  std::filesystem::remove_all("api_clips_test");
+  std::filesystem::create_directories(video.parent_path());
+  std::ofstream(video, std::ios::binary) << "video";
+  std::ofstream(streaming::clip::thumbnail_of(video), std::ios::binary) << "thumbnail";
+  std::ofstream(video.parent_path() / "2026-01-31_18-31-00.000.mp4.part") << "partial";
+  std::ofstream("api_clips_test/secret.mp4") << "secret";
+
+  auto runtime_dir = api_runtime_dir();
+  auto socket_path = api_socket_path();
+  std::thread server_thread([app_state, runtime_dir]() { wolf::api::start_server(runtime_dir, app_state); });
+  server_thread.detach();
+  std::this_thread::sleep_for(std::chrono::milliseconds(42)); // Wait for the server to start
+
+  auto curl = curl_ptr(curl_easy_init(), ::curl_easy_cleanup);
+  curl_easy_setopt(curl.get(), CURLOPT_UNIX_SOCKET_PATH, socket_path.c_str());
+  auto get = [&](const std::string &path) {
+    return req(curl.get(), HTTPMethod::GET, "http://localhost/api/v1/clips" + path);
+  };
+  auto remove = [&](const std::string &id) {
+    return req(curl.get(),
+               HTTPMethod::POST,
+               "http://localhost/api/v1/clips/delete",
+               rfl::json::write(ClipDeleteRequest{.id = id}));
+  };
+
+  const std::string id = "profile/My Game/2026-01-31_18-30-00.000";
+  const std::string query = "?id=profile/My%20Game/2026-01-31_18-30-00.000";
+
+  auto response = get("");
+  REQUIRE(response);
+  auto list = rfl::json::read<ClipListResponse>(response->second);
+  REQUIRE(list);
+  REQUIRE(list.value().clips.size() == 1);
+  const auto clip = list.value().clips.front();
+  REQUIRE(clip.id.value() == id);
+  REQUIRE(clip.app_state_folder == "profile");
+  REQUIRE(clip.app == "My Game");
+  REQUIRE(clip.created_at.value() > 0);
+  REQUIRE(clip.size.value() == 5);
+
+  response = get("/video" + query);
+  REQUIRE(response);
+  REQUIRE(response->second == "video");
+  response = get("/thumbnail" + query);
+  REQUIRE(response);
+  REQUIRE(response->second == "thumbnail");
+
+  response = get("/video");
+  REQUIRE(response);
+  REQUIRE(response->first == 400);
+  response = get("/video?id=../secret");
+  REQUIRE(response);
+  REQUIRE(response->first == 404);
+  response = remove("../secret");
+  REQUIRE(response);
+  REQUIRE(response->first == 404);
+  REQUIRE(std::filesystem::exists("api_clips_test/secret.mp4"));
+
+  response = remove(id);
+  REQUIRE(response);
+  REQUIRE_THAT(response->second, Equals("{\"success\":true}"));
+  REQUIRE(!std::filesystem::exists(video));
+  REQUIRE(!std::filesystem::exists(streaming::clip::thumbnail_of(video)));
+  response = remove(id);
+  REQUIRE(response);
+  REQUIRE(response->first == 404);
+
+  std::filesystem::remove_all("api_clips_test");
 }
 
 TEST_CASE("Utils APIs", "[API]") {

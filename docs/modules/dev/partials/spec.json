@@ -58,6 +58,60 @@
         }
       }
     },
+    "/api/v1/clips": {
+      "get": {
+        "summary": "Get all the saved clips",
+        "description": "Returns the clips of every app and lobby, newest first.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/wolf__api__ClipListResponse"
+                }
+              }
+            },
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/clips/thumbnail": {
+      "get": {
+        "summary": "Get the thumbnail of a saved clip",
+        "description": "Returns a JPEG of the clip with the id of the query parameter, percent-encoded ex: /api/v1/clips/thumbnail?id=profile/Steam/2026-01-31_18-30-00.000",
+        "responses": {
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/wolf__api__GenericErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/clips/video": {
+      "get": {
+        "summary": "Download a saved clip",
+        "description": "Returns the MP4 of the clip with the id of the query parameter, percent-encoded ex: /api/v1/clips/video?id=profile/Steam/2026-01-31_18-30-00.000",
+        "responses": {
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/wolf__api__GenericErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          }
+        }
+      }
+    },
     "/api/v1/docker/images/inspect": {
       "get": {
         "summary": "Inspect a Docker image",
@@ -354,6 +408,55 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/wolf__api__GenericErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/wolf__api__GenericErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/wolf__api__GenericErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/v1/clips/delete": {
+      "post": {
+        "summary": "Delete a saved clip",
+        "description": "",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/wolf__api__ClipDeleteRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/wolf__api__GenericSuccessResponse"
                 }
               }
             },
@@ -899,6 +1002,45 @@
         }
       }
     },
+    "/api/v1/sessions/clip": {
+      "post": {
+        "summary": "Save the latest gameplay of a stream session",
+        "description": "Clips have to be enabled in [gstreamer.clip], the file is written in the background: a ClipSavedEvent reports its id.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/wolf__api__StreamSessionSaveClipRequest"
+              }
+            }
+          },
+          "description": "",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/wolf__api__GenericSuccessResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/wolf__api__GenericErrorResponse"
+                }
+              }
+            },
+            "description": ""
+          }
+        }
+      }
+    },
     "/api/v1/sessions/create": {
       "post": {
         "summary": "Create a new stream session with custom configuration",
@@ -1396,6 +1538,36 @@
           "audio_channel_count"
         ]
       },
+      "streaming__clip__SavedClip": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Where the clip is inside the clips folder, without the extension"
+          },
+          "app_state_folder": {
+            "type": "string"
+          },
+          "app": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "integer",
+            "description": "Unix time in seconds"
+          },
+          "size": {
+            "type": "string",
+            "description": "Size of the video in bytes"
+          }
+        },
+        "required": [
+          "id",
+          "app_state_folder",
+          "app",
+          "created_at",
+          "size"
+        ]
+      },
       "wolf__api__AppDeleteRequest": {
         "type": "object",
         "properties": {
@@ -1440,6 +1612,35 @@
         "required": [
           "client_id",
           "app_id"
+        ]
+      },
+      "wolf__api__ClipDeleteRequest": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "wolf__api__ClipListResponse": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "clips": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/streaming__clip__SavedClip"
+            }
+          }
+        },
+        "required": [
+          "success",
+          "clips"
         ]
       },
       "wolf__api__CreateLobbyRequest": {
@@ -2185,6 +2386,17 @@
                 "type": "null"
               }
             ]
+          },
+          "transport": {
+            "description": "How the session reaches its client: 'moonlight' (default) or 'webrtc'. A webrtc session is created without pairing and is reached with the returned webrtc_token",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2208,7 +2420,8 @@
           "runner",
           "client_settings",
           "client_id",
-          "app_state_folder"
+          "app_state_folder",
+          "transport"
         ]
       },
       "wolf__api__StreamSessionCreated": {
@@ -2219,11 +2432,23 @@
           },
           "session_id": {
             "type": "string"
+          },
+          "webrtc_token": {
+            "description": "Bearer token for the WebRTC signaling endpoint, only set for webrtc sessions",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "success",
-          "session_id"
+          "session_id",
+          "webrtc_token"
         ]
       },
       "wolf__api__StreamSessionHandleInputRequest": {
@@ -2258,6 +2483,17 @@
         "required": [
           "success",
           "sessions"
+        ]
+      },
+      "wolf__api__StreamSessionSaveClipRequest": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id"
         ]
       },
       "wolf__api__StreamSessionStartRequest": {

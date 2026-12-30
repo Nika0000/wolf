@@ -51,11 +51,6 @@ static void application_message_handler(GstBus *bus, GstMessage *msg, gpointer d
   }
 }
 
-struct NeedContextData {
-  const std::string device_path;
-  std::shared_ptr<immer::atom<gst_video_context::gst_context_ptr>> gst_context;
-};
-
 static void need_context_handler(GstBus *bus, GstMessage *msg, gpointer data) {
   auto ctx_data = static_cast<NeedContextData *>(data);
   auto cached_context = ctx_data->gst_context->load();
@@ -70,7 +65,7 @@ static void need_context_handler(GstBus *bus, GstMessage *msg, gpointer data) {
   }
 }
 
-static GstBusSyncReply bus_sync_handler(GstBus *bus, GstMessage *msg, gpointer data) {
+GstBusSyncReply bus_sync_handler(GstBus *bus, GstMessage *msg, gpointer data) {
   if (GST_MESSAGE_TYPE(msg) == GST_MESSAGE_NEED_CONTEXT) {
     need_context_handler(bus, msg, data);
   }

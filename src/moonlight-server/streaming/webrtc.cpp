@@ -123,14 +123,6 @@ bool is_available() {
   return available;
 }
 
-/**
- * webrtcbin is not a sink element, so an EOS event sent into the producers never makes the pipeline post EOS on its
- * bus. Post it ourselves: the bus watch installed by run_pipeline then quits the main loop.
- */
-static void end_pipeline(GstElement *pipeline) {
-  gst_element_post_message(pipeline, gst_message_new_eos(GST_OBJECT(pipeline)));
-}
-
 struct Peer::Impl : std::enable_shared_from_this<Peer::Impl> {
   PeerParams params;
   std::function<void(std::optional<std::string>)> on_answer;

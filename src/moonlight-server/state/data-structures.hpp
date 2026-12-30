@@ -89,6 +89,9 @@ struct Config {
   bool support_hevc;
   bool support_av1;
 
+  /* Only set when clips are enabled */
+  std::optional<wolf::config::GstClipCfg> clip;
+
   /**
    * Mutable, paired_clients will be loaded up on startup
    * but can be added at runtime
