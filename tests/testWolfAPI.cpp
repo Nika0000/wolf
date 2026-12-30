@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <curl/curl.h>
+#include <fstream>
 #include <future>
 #include <helpers/tsqueue.hpp>
 #include <rfl/toml.hpp>
@@ -810,6 +811,23 @@ TEST_CASE("Utils APIs", "[API]") {
 
     REQUIRE(response);
     REQUIRE_THAT(response->second, Catch::Matchers::ContainsSubstring("PNG"));
+  }
+
+  { // Test that a reply larger than the socket buffer arrives whole
+    std::string content(64 * 1024 * 1024, '\0');
+    for (std::size_t i = 0; i < content.size(); i++) {
+      content[i] = static_cast<char>(i % 251);
+    }
+    const auto path = std::filesystem::absolute("large_icon.png");
+    std::ofstream(path, std::ios::binary) << content;
+
+    auto response =
+        req(curl.get(), HTTPMethod::GET, "http://localhost/api/v1/utils/get-icon?icon_path=" + path.string());
+    std::filesystem::remove(path);
+
+    REQUIRE(response);
+    const bool whole = response->second == content; // Catch would print all of it
+    REQUIRE(whole);
   }
 
   { // Test that when getting a non 200 from a remote resource we don't return an icon

@@ -340,7 +340,7 @@ private:
                  int status_code,
                  const std::vector<std::string_view> &http_headers,
                  std::string_view body);
-  void send_data(std::shared_ptr<UnixSocket> socket, std::string_view data);
+  void send_data(std::shared_ptr<UnixSocket> socket, std::string data);
 
   void handle_request(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
   void start_connection(std::shared_ptr<UnixSocket> socket);
