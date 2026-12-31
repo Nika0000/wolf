@@ -254,7 +254,7 @@ parse_apps(const std::vector<BaseApp> &apps,
             app_audio_settings.source.value_or(default_audio_settings.source.value()),
             webrtc_settings.audio_pipeline.value_or(DEFAULT_WEBRTC_AUDIO_PIPELINE));
 
-        // Black bars rather than non-square pixels, which not every player honours
+        // Square pixels, not every player honours other ones
         auto h264_clip_gst_pipeline =
             clip_settings ? fmt::format("{} !\nvideorate max-rate={{fps}} !\n{} !\n"
                                         "capsfilter caps=\"video/x-raw(ANY), pixel-aspect-ratio=1/1\" !\n{} !\n{}",

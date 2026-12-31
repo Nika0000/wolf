@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <fmt/chrono.h>
 #include <gstreamer-1.0/gst/app/gstappsink.h>
 #include <gstreamer-1.0/gst/app/gstappsrc.h>
@@ -361,6 +362,14 @@ static void save_clip(const immer::box<Recording> &recording,
                              .clip_id = saved ? std::optional(clip_id(path)) : std::nullopt}));
 }
 
+/* The largest size within the configured one that has the shape of the stream, in the even numbers H.264 needs */
+static wolf::config::GstClipCfg fit_to_stream(wolf::config::GstClipCfg cfg, int width, int height) {
+  const auto scale = std::min(static_cast<double>(cfg.width) / width, static_cast<double>(cfg.height) / height);
+  cfg.width = static_cast<int>(std::lround(width * scale / 2)) * 2;
+  cfg.height = static_cast<int>(std::lround(height * scale / 2)) * 2;
+  return cfg;
+}
+
 static std::string
 build_pipeline(const events::App &app, const std::string &producer_id, const wolf::config::GstClipCfg &cfg) {
   // Interpipe keys its listeners by element name, so the recorder can't use the one of the stream
@@ -513,7 +522,8 @@ void start_session_recorder(immer::box<events::StreamSession> session,
                          return recorder.disconnected || recorder.app_paused ? GST_STATE_PAUSED : GST_STATE_PLAYING;
                        }});
 
-  run_recorder(recorder, *session->app, cfg, clips_dir, session->event_bus, video_context, [&] {
+  const auto clip_cfg = fit_to_stream(cfg, session->display_mode.width, session->display_mode.height);
+  run_recorder(recorder, *session->app, clip_cfg, clips_dir, session->event_bus, video_context, [&] {
     auto switch_producer_handler = session->event_bus->register_handler<immer::box<events::SwitchStreamProducerEvents>>(
         [session, recorder](const immer::box<events::SwitchStreamProducerEvents> &ev) {
           if (ev->session_id == session->session_id) {
@@ -562,7 +572,8 @@ void start_lobby_recorder(events::Lobby lobby,
       .wanted_state =
           [players](const Recorder &) { return players->load()->empty() ? GST_STATE_PAUSED : GST_STATE_PLAYING; }});
 
-  run_recorder(recorder, *app, cfg, clips_dir, event_bus, video_context, [&] {
+  const auto clip_cfg = fit_to_stream(cfg, lobby.display_mode.width, lobby.display_mode.height);
+  run_recorder(recorder, *app, clip_cfg, clips_dir, event_bus, video_context, [&] {
     // Players join and leave with one of these, after the lobby has been updated
     auto switch_producer_handler = event_bus->register_handler<immer::box<events::SwitchStreamProducerEvents>>(
         [recorder](const immer::box<events::SwitchStreamProducerEvents> &) { apply_state(*recorder); });

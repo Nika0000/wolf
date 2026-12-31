@@ -455,9 +455,9 @@ bitrate = 8000      #<2>
 duration_sec = 30   #<3>
 ....
 
-<1> The clip has its own resolution and frame rate, independent of what Moonlight asked for.
-It can't add detail or frames that the virtual display of the session doesn't have.
-A display with another aspect ratio gets black bars.
+<1> `width` and `height` are the largest size of a clip, which keeps the aspect ratio of the virtual display:
+with these values a 2560x1080 one is recorded at 1920x810. The frame rate is independent of what Moonlight asked for.
+A clip can't add detail or frames that the virtual display doesn't have.
 <2> In kbps. The default VA-API encoders run at a constant QP and ignore it, set `h264_encoder` to replace them.
 <3> Up to two seconds more are kept, the clip has to start on a keyframe.
 

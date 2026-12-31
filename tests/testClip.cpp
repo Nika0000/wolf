@@ -164,7 +164,10 @@ static void sleep_sec(int seconds) {
 class TestWolf {
 public:
   const std::shared_ptr<events::EventBusType> event_bus = std::make_shared<events::EventBusType>();
-  const events::Lobby lobby{.id = "clip_lobby", .multi_user = true, .runner_state_folder = "lobby/game"};
+  const events::Lobby lobby{.id = "clip_lobby",
+                            .multi_user = true,
+                            .runner_state_folder = "lobby/game",
+                            .display_mode = {.width = 854, .height = 480, .refreshRate = 24}};
 
   struct Clip {
     std::filesystem::path folder;
@@ -178,6 +181,7 @@ public:
     lobby_producers = start_producers(lobby.id, "video/x-raw,width=854,height=480,framerate=24/1", with_audio);
 
     events::StreamSession session{};
+    session.display_mode = {.width = 640, .height = 480, .refreshRate = 60};
     session.session_id = "9002";
     session.event_bus = event_bus;
     auto app = app_with_clips(event_bus);
@@ -192,7 +196,7 @@ public:
 
     const wolf::config::GstClipCfg cfg{.enabled = true,
                                        .width = 320,
-                                       .height = 240,
+                                       .height = 320,
                                        .bitrate = 1000,
                                        .duration_sec = duration_sec};
     auto video_context = std::make_shared<immer::atom<gst_video_context::gst_context_ptr>>();
@@ -302,7 +306,7 @@ TEST_CASE("Save a clip of a running session", "[CLIP][GSTPlugin]") {
   // At least the requested duration, plus at most one keyframe interval
   REQUIRE(clip.info.duration >= seconds(2));
   REQUIRE(clip.info.duration < seconds(5));
-  // 480 wide, in the aspect ratio of the clip
+  // 480 wide, in the aspect ratio of the stream rather than of the configured size
   REQUIRE(clip.thumbnail == std::pair{480, 360});
 }
 
@@ -349,6 +353,7 @@ TEST_CASE("A lobby has a single clip recorder", "[CLIP][GSTPlugin]") {
   sleep_sec(2);
   const auto lobby = wolf.save();
   REQUIRE(lobby.folder == "clips_test/clips/lobby/game");
+  REQUIRE(lobby.thumbnail == std::pair{480, 270});
   REQUIRE(lobby.info.duration >= seconds(2));
   REQUIRE(lobby.info.duration < seconds(5));
 

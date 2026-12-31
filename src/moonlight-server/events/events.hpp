@@ -137,6 +137,10 @@ struct Lobby {
    * The one of the CreateLobbyEvent, the clips of the lobby are filed after it
    */
   std::string runner_state_folder = "";
+  /**
+   * What the producer of the lobby outputs
+   */
+  virtual_display::DisplayMode display_mode = {};
 
   /**
    * A list of all currently connected sessions by their session_id

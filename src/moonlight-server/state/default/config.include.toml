@@ -574,7 +574,7 @@ appsink name=wolf_udp_sink\
 # Uncomment to enable it, these are the defaults:
 # [gstreamer.clip]
 # enabled = true
-# width = 1920
+# width = 1920 # the largest size, clips keep the aspect ratio of the stream
 # height = 1080
 # fps = 30
 # bitrate = 8000 # kbps

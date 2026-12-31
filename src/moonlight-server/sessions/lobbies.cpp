@@ -85,7 +85,10 @@ setup_lobbies_handlers(const immer::box<state::AppState> &app_state,
                           .pin = lobby_settings->pin,
                           .stop_when_everyone_leaves = lobby_settings->stop_when_everyone_leaves,
                           .runner = lobby_settings->runner,
-                          .runner_state_folder = lobby_settings->runner_state_folder});
+                          .runner_state_folder = lobby_settings->runner_state_folder,
+                          .display_mode = {.width = lobby_settings->video_settings.width,
+                                           .height = lobby_settings->video_settings.height,
+                                           .refreshRate = lobby_settings->video_settings.refresh_rate}});
         app_state->lobbies->update(
             [lobby](const immer::vector<events::Lobby> &lobbies) { return lobbies.push_back(*lobby); });
 
@@ -99,9 +102,7 @@ setup_lobbies_handlers(const immer::box<state::AppState> &app_state,
             streaming::start_video_producer(lobby->id,
                                             lobby_settings->video_settings.video_producer_buffer_caps,
                                             lobby_settings->video_settings.wayland_render_node,
-                                            {.width = lobby_settings->video_settings.width,
-                                             .height = lobby_settings->video_settings.height,
-                                             .refreshRate = lobby_settings->video_settings.refresh_rate},
+                                            lobby->display_mode,
                                             gst_context,
                                             on_ready,
                                             ev_bus);

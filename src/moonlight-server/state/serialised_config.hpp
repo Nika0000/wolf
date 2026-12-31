@@ -89,6 +89,7 @@ struct GstWebRTCCfg {
  */
 struct GstClipCfg {
   bool enabled = false;
+  /* The largest size of a clip, which keeps the aspect ratio of the stream */
   int width = 1920;
   int height = 1080;
   int fps = 30;
