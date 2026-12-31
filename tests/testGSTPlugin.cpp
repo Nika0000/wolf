@@ -8,7 +8,9 @@ using Catch::Matchers::Equals;
 
 #include <gst-plugin/audio.hpp>
 #include <gst-plugin/video.hpp>
+#include <map>
 #include <moonlight/fec.hpp>
+#include <numeric>
 #include <string>
 
 using namespace std::string_literals;
@@ -29,10 +31,6 @@ static std::pair<char * /* data */, unsigned long /* size */> copy_buffer_data(G
 
 static audio::AudioRTPHeaders *get_rtp_audio_from_buf(GstBuffer *buf) {
   return (audio::AudioRTPHeaders *)copy_buffer_data(buf).first;
-}
-
-static gst_moonlight_video::VideoRTPHeaders *get_rtp_video_from_buf(GstBuffer *buf) {
-  return (gst_moonlight_video::VideoRTPHeaders *)copy_buffer_data(buf).first;
 }
 
 static std::string get_str_from_buf(GstBuffer *buf) {
@@ -152,39 +150,79 @@ TEST_CASE_METHOD(GStreamerTestsFixture, "RTP VIDEO Splits", "[GSTPlugin]") {
     // TODO: proper check content and FEC
   }
 
-  SECTION("Multi block FEC updates stream packet indexes") {
-    rtpmoonlightpay->cur_seq_number = 0;
-    rtpmoonlightpay->frame_num = 0;
-    rtpmoonlightpay->payload_size = MAX_RTP_HEADER_SIZE + 1;
-    rtpmoonlightpay->fec_percentage = 20;
-    rtpmoonlightpay->min_required_fec_packets = 0;
-
-    auto payload = std::string(100, 'x');
-    auto payload_buf = gst_buffer_new_and_fill(payload.size(), payload.c_str());
-    auto video_payload = gst_moonlight_video::prepend_video_header(*rtpmoonlightpay, payload_buf);
-    auto rtp_packets = gst_moonlight_video::generate_rtp_packets(*rtpmoonlightpay, video_payload);
-    auto final_packets = gst_moonlight_video::generate_fec_multi_blocks(rtpmoonlightpay,
-                                                                        rtp_packets,
-                                                                        gst_buffer_list_length(rtp_packets),
-                                                                        payload_buf);
-
-    for (guint i = 0; i < gst_buffer_list_length(final_packets); ++i) {
-      auto packet = get_rtp_video_from_buf(gst_buffer_list_get(final_packets, i));
-      auto sequence_number = boost::endian::big_to_native(packet->rtp.sequenceNumber);
-      REQUIRE(packet->packet.streamPacketIndex == (sequence_number << 8));
-      delete[] reinterpret_cast<char *>(packet);
-    }
-
-    gst_buffer_list_unref(final_packets);
-    gst_buffer_unref(video_payload);
-    gst_buffer_unref(payload_buf);
-  }
-
   /* Cleanup */
   REQUIRE(GST_OBJECT_REFCOUNT(rtpmoonlightpay) == 1);
   g_object_unref(rtpmoonlightpay);
   REQUIRE(get_buf_refcount(payload_buf) == 1);
   gst_buffer_unref(payload_buf);
+}
+
+TEST_CASE_METHOD(GStreamerTestsFixture, "RTP VIDEO data packets can be rebuilt from parity", "[GSTPlugin]") {
+  auto rtpmoonlightpay = (gst_rtp_moonlight_pay_video *)g_object_new(gst_TYPE_rtp_moonlight_pay_video, nullptr);
+  constexpr int data_payload_size = 16;
+  constexpr int header_size = sizeof(gst_moonlight_video::VideoRTPHeaders);
+  rtpmoonlightpay->payload_size = MAX_RTP_HEADER_SIZE + data_payload_size;
+  rtpmoonlightpay->fec_percentage = 20;
+  rtpmoonlightpay->add_padding = true;
+  const int block_size = header_size + data_payload_size;
+
+  auto header = [](std::vector<unsigned char> &packet) {
+    return reinterpret_cast<gst_moonlight_video::VideoRTPHeaders *>(packet.data());
+  };
+
+  // One frame that fits a single FEC block, then one split in three
+  for (int frame_data_shards : {10, 100}) {
+    auto payload =
+        std::string(frame_data_shards * data_payload_size - sizeof(gst_moonlight_video::VideoShortHeader), 0);
+    std::iota(payload.begin(), payload.end(), 0);
+    auto payload_buf = gst_buffer_new_and_fill(payload.size(), payload.c_str());
+
+    uint32_t next_packet_index = rtpmoonlightpay->cur_seq_number;
+    auto packets = gst_moonlight_video::split_into_rtp(rtpmoonlightpay, payload_buf);
+
+    std::map<int, std::vector<std::vector<unsigned char>>> blocks;
+    for (guint i = 0; i < gst_buffer_list_length(packets); ++i) {
+      auto packet = gst_buffer_copy_content(gst_buffer_list_get(packets, i));
+      int block_index = (header(packet)->packet.multiFecBlocks >> 4) & 0x3;
+      blocks[block_index].push_back(std::move(packet));
+    }
+    REQUIRE(blocks.size() == (frame_data_shards > 90 ? 3 : 1));
+
+    for (auto &[block_index, shards] : blocks) {
+      CAPTURE(frame_data_shards, block_index);
+      const int data_shards = header(shards[0])->packet.fecInfo >> 22;
+      const int total_shards = shards.size();
+
+      for (int i = 0; i < data_shards; i++) {
+        CHECK(header(shards[i])->packet.streamPacketIndex >> 8 == next_packet_index++);
+      }
+
+      auto dropped = shards[1];
+      shards[1].assign(block_size, 0);
+      std::vector<unsigned char *> shards_ptr;
+      for (auto &shard : shards) {
+        REQUIRE(shard.size() == block_size);
+        shards_ptr.push_back(shard.data());
+      }
+      std::vector<unsigned char> marks(total_shards, 0);
+      marks[1] = 1;
+
+      auto rs = moonlight::fec::create(data_shards, total_shards - data_shards);
+      REQUIRE(moonlight::fec::decode(rs.get(), shards_ptr.data(), marks.data(), total_shards, block_size) == 0);
+
+      auto expected = header(dropped);
+      auto rebuilt = header(shards[1]);
+      CHECK(rebuilt->packet.streamPacketIndex == expected->packet.streamPacketIndex);
+      CHECK(rebuilt->packet.flags == expected->packet.flags);
+      CHECK(rebuilt->packet.reserved == expected->packet.reserved);
+      CHECK(std::equal(dropped.begin() + header_size, dropped.end(), shards[1].begin() + header_size));
+    }
+
+    gst_buffer_list_unref(packets);
+    gst_buffer_unref(payload_buf);
+  }
+
+  g_object_unref(rtpmoonlightpay);
 }
 
 TEST_CASE_METHOD(GStreamerTestsFixture, "Create RTP VIDEO packets", "[GSTPlugin]") {
