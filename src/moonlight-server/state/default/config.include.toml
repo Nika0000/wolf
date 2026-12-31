@@ -565,4 +565,19 @@ rtpmoonlightpay_audio name=moonlight_pay packet_duration={packet_duration} encry
 aes_key="{aes_key}" aes_iv="{aes_iv}" !
 appsink name=wolf_udp_sink\
 """
+
+###########
+# Clips
+###
+# Keeps the latest gameplay of each session and lobby in memory, encoded apart from the stream (with H.264, same GPU).
+# `POST /api/v1/sessions/clip` saves it as MP4 in $HOST_APPS_STATE_FOLDER/clips/<app_state_folder>/<app title>/
+# Uncomment to enable it, these are the defaults:
+# [gstreamer.clip]
+# enabled = true
+# width = 1920 # the largest size, clips keep the aspect ratio of the stream
+# height = 1080
+# fps = 30
+# bitrate = 8000 # kbps
+# duration_sec = 30
+# h264_encoder = "..." # replaces the encoder of the stream, ex: to set a constant bitrate on VA-API
 )for_c++_include"

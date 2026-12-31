@@ -1,0 +1,594 @@
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <fmt/chrono.h>
+#include <gstreamer-1.0/gst/app/gstappsink.h>
+#include <gstreamer-1.0/gst/app/gstappsrc.h>
+#include <mutex>
+#include <streaming/clip.hpp>
+#include <thread>
+
+namespace streaming::clip {
+
+/* The stream encoders run with an infinite GOP, but a clip can only be cut on a keyframe */
+constexpr auto KEYFRAME_INTERVAL_SEC = 2;
+constexpr auto SAVE_TIMEOUT = 30 * GST_SECOND;
+/* The decoder holds frames back, a thumbnail needs some after its keyframe */
+constexpr std::size_t THUMBNAIL_DECODE_FRAMES = 10;
+
+/** Records the producer of a session or of a lobby */
+struct Recorder {
+  /* The session or lobby id, interpipe names the producers after it */
+  const std::string id;
+  const GstClockTime duration;
+  /* The sessions that get this clip when they ask for one */
+  const std::function<bool(const std::string &)> watched_by;
+  /* NULL releases the encoder and forgets the clip, PAUSED keeps both */
+  const std::function<GstState(const Recorder &)> wanted_state;
+  gstreamer::gst_element_ptr pipeline{};
+  immer::atom<Recording> recording{};
+  std::atomic<bool> disconnected{false};
+  std::atomic<bool> app_paused{false};
+  std::mutex state_mutex{};
+  std::atomic<bool> stopped{false};
+};
+
+static GstClockTime pts_of(const sample_ptr &sample) {
+  return GST_BUFFER_PTS(gst_sample_get_buffer(sample.get()));
+}
+
+static bool is_keyframe(const sample_ptr &sample) {
+  return !GST_BUFFER_FLAG_IS_SET(gst_sample_get_buffer(sample.get()), GST_BUFFER_FLAG_DELTA_UNIT);
+}
+
+static immer::flex_vector<sample_ptr> drop_older(immer::flex_vector<sample_ptr> samples, GstClockTime oldest) {
+  std::size_t start = 0;
+  while (start < samples.size() && pts_of(samples[start]) < oldest) {
+    start++;
+  }
+  return std::move(samples).drop(start);
+}
+
+Recording add_video(Recording recording, sample_ptr sample, GstClockTime duration) {
+  const auto newest = pts_of(sample);
+  recording.video = std::move(recording.video).push_back(std::move(sample));
+
+  std::size_t start = 0;
+  for (std::size_t i = 1; i < recording.video.size() && pts_of(recording.video[i]) + duration <= newest; i++) {
+    if (is_keyframe(recording.video[i])) {
+      start = i;
+    }
+  }
+  recording.video = std::move(recording.video).drop(start);
+  recording.audio = drop_older(std::move(recording.audio), pts_of(recording.video.front()));
+  return recording;
+}
+
+Recording add_audio(Recording recording, sample_ptr sample, GstClockTime duration) {
+  const auto newest = pts_of(sample);
+  recording.audio = std::move(recording.audio).push_back(std::move(sample));
+
+  // Follows the start of the video, and stays bounded when there's no video to follow
+  const auto limit = newest - std::min(newest, 2 * duration);
+  const auto oldest = recording.video.empty() ? limit : std::max(limit, pts_of(recording.video.front()));
+  recording.audio = drop_older(std::move(recording.audio), oldest);
+  return recording;
+}
+
+std::filesystem::path clips_folder(const std::filesystem::path &wolf_state_folder,
+                                   const std::filesystem::path &app_state_folder) {
+  // A lobby gets its folder from the API, with a trailing slash the last part would be empty
+  const auto folder = app_state_folder.has_filename() ? app_state_folder : app_state_folder.parent_path();
+  // Outside of the app state folder: apps can write there and plant symlinks for Wolf to follow
+  return wolf_state_folder / "clips" / folder.parent_path().filename() / folder.filename();
+}
+
+// <app_state_folder>/<app>/<time>, the layout of clips_folder
+static std::string clip_id(const std::filesystem::path &video) {
+  const auto app = video.parent_path();
+  return (app.parent_path().filename() / app.filename() / video.stem()).generic_string();
+}
+
+std::vector<SavedClip> list_clips(const std::filesystem::path &wolf_state_folder) {
+  std::vector<SavedClip> clips;
+  std::error_code ec; // there's no folder before the first clip
+  for (auto entry = std::filesystem::recursive_directory_iterator(wolf_state_folder / "clips", ec);
+       !ec && entry != std::filesystem::recursive_directory_iterator();
+       entry.increment(ec)) {
+    if (entry.depth() != 2 || entry->path().extension() != ".mp4") {
+      continue;
+    }
+    std::error_code deleted; // while we're looking at it
+    const auto size = entry->file_size(deleted);
+    const auto modified = entry->last_write_time(deleted);
+    if (deleted) {
+      continue;
+    }
+    const auto created = std::chrono::floor<std::chrono::seconds>(std::chrono::file_clock::to_sys(modified));
+    const auto app = entry->path().parent_path();
+    clips.push_back(SavedClip{.id = clip_id(entry->path()),
+                              .app_state_folder = app.parent_path().filename().string(),
+                              .app = app.filename().string(),
+                              .created_at = created.time_since_epoch().count(),
+                              .size = size});
+  }
+  std::sort(clips.begin(), clips.end(), [](const SavedClip &a, const SavedClip &b) {
+    return a.created_at.value() > b.created_at.value();
+  });
+  return clips;
+}
+
+std::optional<std::filesystem::path> find_clip(const std::filesystem::path &wolf_state_folder, std::string_view id) {
+  // Matched against the listing, so that an id can't point anywhere else
+  const auto clips = list_clips(wolf_state_folder);
+  if (std::none_of(clips.begin(), clips.end(), [&](const SavedClip &clip) { return clip.id.value() == id; })) {
+    return std::nullopt;
+  }
+  return wolf_state_folder / "clips" / fmt::format("{}.mp4", id);
+}
+
+std::filesystem::path thumbnail_of(std::filesystem::path video) {
+  return video.replace_extension(".jpg");
+}
+
+bool delete_clip(const std::filesystem::path &video) {
+  std::error_code ec;
+  std::filesystem::remove(thumbnail_of(video), ec);
+  const bool removed = std::filesystem::remove(video, ec);
+  if (ec) {
+    logs::log(logs::warning, "[GSTREAMER] Failed to delete clip {}: {}", video.string(), ec.message());
+  }
+  return removed;
+}
+
+// Copied because encoders may hand out pooled buffers, in running time because x264enc shifts its timestamps
+static sample_ptr detach_sample(GstSample *sample) {
+  auto buffer = gst_buffer_copy_deep(gst_sample_get_buffer(sample));
+  auto segment = gst_sample_get_segment(sample);
+  GST_BUFFER_PTS(buffer) = gst_segment_to_running_time(segment, GST_FORMAT_TIME, GST_BUFFER_PTS(buffer));
+  GST_BUFFER_DTS(buffer) = gst_segment_to_running_time(segment, GST_FORMAT_TIME, GST_BUFFER_DTS(buffer));
+  sample_ptr detached(gst_sample_new(buffer, gst_sample_get_caps(sample), nullptr, nullptr), gst_sample_unref);
+  gst_buffer_unref(buffer);
+  return detached;
+}
+
+static GstFlowReturn
+record(GstAppSink *appsink, Recorder *recorder, Recording (*add)(Recording, sample_ptr, GstClockTime)) {
+  auto sample = gst_app_sink_pull_sample(appsink);
+  if (!sample) {
+    return GST_FLOW_ERROR;
+  }
+  auto detached = detach_sample(sample);
+  gst_sample_unref(sample);
+  // There's no running time for what falls outside of the segment
+  if (GST_CLOCK_TIME_IS_VALID(pts_of(detached))) {
+    recorder->recording.update(
+        [&](const Recording &recording) { return add(recording, detached, recorder->duration); });
+  }
+  return GST_FLOW_OK;
+}
+
+static GstFlowReturn on_video_sample(GstAppSink *appsink, gpointer recorder) {
+  return record(appsink, static_cast<Recorder *>(recorder), add_video);
+}
+
+static GstFlowReturn on_audio_sample(GstAppSink *appsink, gpointer recorder) {
+  return record(appsink, static_cast<Recorder *>(recorder), add_audio);
+}
+
+// On the way to PLAYING the sources get the clock before their base time: what interpipe pushes in between is
+// stamped far ahead, audiorate and videorate would fill up to it
+static GstPadProbeReturn drop_ahead(GstPad *pad, GstPadProbeInfo *info, gpointer) {
+  const auto pts = GST_BUFFER_PTS(GST_PAD_PROBE_INFO_BUFFER(info));
+  const auto now = gst_element_get_current_running_time(GST_ELEMENT(GST_PAD_PARENT(pad)));
+  return GST_CLOCK_TIME_IS_VALID(pts) && pts > now ? GST_PAD_PROBE_DROP : GST_PAD_PROBE_OK;
+}
+
+static gboolean force_keyframe(gpointer video_sink) {
+  gstreamer::send_message(static_cast<GstElement *>(video_sink),
+                          gst_structure_new("GstForceKeyUnit", "all-headers", G_TYPE_BOOLEAN, TRUE, NULL));
+  return G_SOURCE_CONTINUE;
+}
+
+static void apply_state(Recorder &recorder) {
+  std::lock_guard lock(recorder.state_mutex);
+  if (recorder.stopped || !recorder.pipeline) {
+    return;
+  }
+  // In PAUSED the running time stands still, so the clip continues where it left off
+  const auto state = recorder.wanted_state(recorder);
+  gst_element_set_state(recorder.pipeline.get(), state);
+  if (state == GST_STATE_NULL) {
+    recorder.recording.store(Recording{});
+  }
+}
+
+static gboolean apply_first_state(gpointer data) {
+  auto &recorder = *static_cast<Recorder *>(data);
+  // Stopped while there was no pipeline to end yet
+  if (recorder.stopped) {
+    end_pipeline(recorder.pipeline.get());
+  } else {
+    apply_state(recorder);
+  }
+  return G_SOURCE_REMOVE;
+}
+
+static void stop(Recorder &recorder) {
+  std::lock_guard lock(recorder.state_mutex);
+  recorder.stopped = true;
+  recorder.stopped.notify_all();
+  if (recorder.pipeline) {
+    // A pipeline in NULL drops what's posted on its bus, the EOS of end_pipeline included
+    gst_element_set_state(recorder.pipeline.get(), GST_STATE_READY);
+    end_pipeline(recorder.pipeline.get());
+  }
+}
+
+/** Sets `flag` on every `Event` of the session and pauses or resumes the recorder to match */
+template <class Event>
+static auto pause_on(const immer::box<events::StreamSession> &session,
+                     const std::shared_ptr<Recorder> &recorder,
+                     std::atomic<bool> Recorder::*flag,
+                     bool value) {
+  return session->event_bus->register_handler<immer::box<Event>>([=](const immer::box<Event> &ev) {
+    if (ev->session_id == session->session_id) {
+      (*recorder).*flag = value;
+      apply_state(*recorder);
+    }
+  });
+}
+
+static void feed(GstElement *pipeline, const char *appsrc_name, const immer::flex_vector<sample_ptr> &samples) {
+  auto appsrc = gst_bin_get_by_name(GST_BIN(pipeline), appsrc_name);
+  for (const auto &sample : samples) {
+    gst_app_src_push_sample(GST_APP_SRC(appsrc), sample.get());
+  }
+  gst_app_src_end_of_stream(GST_APP_SRC(appsrc));
+  gst_object_unref(appsrc);
+}
+
+/**
+ * Feeds the samples to the "video" and "audio" appsrc of `description` until its filesink "file" is done with them.
+ * Nothing is left behind on failure.
+ */
+static bool write_file(const std::string &description,
+                       const std::filesystem::path &path,
+                       const immer::flex_vector<sample_ptr> &video,
+                       const immer::flex_vector<sample_ptr> &audio) {
+  GError *error = nullptr;
+  auto pipeline = gst_parse_launch_full(description.c_str(), nullptr, GST_PARSE_FLAG_FATAL_ERRORS, &error);
+  if (!pipeline) {
+    logs::log(logs::error, "[GSTREAMER] Failed to write {}: {}", path.string(), error->message);
+    g_error_free(error);
+    return false;
+  }
+
+  auto file = gst_bin_get_by_name(GST_BIN(pipeline), "file");
+  g_object_set(file, "location", path.c_str(), nullptr);
+  gst_object_unref(file);
+
+  gst_element_set_state(pipeline, GST_STATE_PLAYING);
+  feed(pipeline, "video", video);
+  if (!audio.empty()) {
+    feed(pipeline, "audio", audio);
+  }
+
+  auto bus = gst_element_get_bus(pipeline);
+  auto message =
+      gst_bus_timed_pop_filtered(bus, SAVE_TIMEOUT, static_cast<GstMessageType>(GST_MESSAGE_EOS | GST_MESSAGE_ERROR));
+  const bool finished = message && GST_MESSAGE_TYPE(message) == GST_MESSAGE_EOS;
+  std::error_code ec;
+  // A decoder can reach the end without having produced anything
+  const bool written = finished && !std::filesystem::is_empty(path, ec);
+  if (!written) {
+    if (message && !finished) {
+      gst_message_parse_error(message, &error, nullptr);
+    }
+    logs::log(logs::error,
+              "[GSTREAMER] Failed to write {}: {}",
+              path.string(),
+              error ? error->message : (finished ? "no data" : "timed out"));
+    g_clear_error(&error);
+    std::filesystem::remove(path, ec);
+  }
+
+  if (message) {
+    gst_message_unref(message);
+  }
+  gst_object_unref(bus);
+  gst_element_set_state(pipeline, GST_STATE_NULL);
+  gst_object_unref(pipeline);
+  return written;
+}
+
+static bool write_mp4(const Recording &recording, const std::filesystem::path &path) {
+  if (recording.video.empty()) {
+    logs::log(logs::warning, "[GSTREAMER] No clip to save yet");
+    return false;
+  }
+
+  std::string description = "appsrc name=video format=time ! h264parse ! mp4mux name=mux faststart=true ! "
+                            "filesink name=file";
+  if (!recording.audio.empty()) {
+    description += " appsrc name=audio format=time ! opusparse ! mux.";
+  }
+  std::error_code ec; // filesink reports a directory that couldn't be created
+  std::filesystem::create_directories(path.parent_path(), ec);
+  return write_file(description, path, recording.video, recording.audio);
+}
+
+/** A picture from close to the end of the clip */
+static void write_thumbnail(const immer::flex_vector<sample_ptr> &video, const std::filesystem::path &path) {
+  std::size_t keyframe = 0;
+  for (std::size_t i = 1; i + THUMBNAIL_DECODE_FRAMES <= video.size(); i++) {
+    if (is_keyframe(video[i])) {
+      keyframe = i;
+    }
+  }
+  // JPEG is full range BT.601, unlike what has been encoded
+  write_file("appsrc name=video format=time ! h264parse ! openh264dec ! videoconvert ! videoscale ! "
+             "video/x-raw,format=I420,width=480,pixel-aspect-ratio=1/1,colorimetry=1:4:0:0 ! "
+             "jpegenc snapshot=true ! filesink name=file",
+             path,
+             video.drop(keyframe),
+             {});
+}
+
+static void save_clip(const immer::box<Recording> &recording,
+                      const std::filesystem::path &clips_dir,
+                      const std::string &session_id,
+                      const std::shared_ptr<events::EventBusType> &event_bus) {
+  const auto now = std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now());
+  const auto path = clips_dir / fmt::format("{:%Y-%m-%d_%H-%M-%S}.mp4", now);
+  // Only listed once it's whole and has its thumbnail
+  const auto partial = std::filesystem::path(path) += ".part";
+
+  bool saved = write_mp4(*recording, partial);
+  if (saved) {
+    write_thumbnail(recording->video, thumbnail_of(path));
+    std::error_code ec;
+    std::filesystem::rename(partial, path, ec);
+    saved = !ec;
+    if (saved) {
+      logs::log(logs::info, "[GSTREAMER] Saved clip {}", path.string());
+    } else {
+      logs::log(logs::error, "[GSTREAMER] Failed to save clip {}: {}", path.string(), ec.message());
+    }
+  }
+  event_bus->fire_event(immer::box<events::ClipSavedEvent>(
+      events::ClipSavedEvent{.session_id = session_id,
+                             .clip_id = saved ? std::optional(clip_id(path)) : std::nullopt}));
+}
+
+/* The largest size within the configured one that has the shape of the stream, in the even numbers H.264 needs */
+static wolf::config::GstClipCfg fit_to_stream(wolf::config::GstClipCfg cfg, int width, int height) {
+  const auto scale = std::min(static_cast<double>(cfg.width) / width, static_cast<double>(cfg.height) / height);
+  cfg.width = static_cast<int>(std::lround(width * scale / 2)) * 2;
+  cfg.height = static_cast<int>(std::lround(height * scale / 2)) * 2;
+  return cfg;
+}
+
+static std::string
+build_pipeline(const events::App &app, const std::string &producer_id, const wolf::config::GstClipCfg &cfg) {
+  // Interpipe keys its listeners by element name, so the recorder can't use the one of the stream
+  const auto listener_id = fmt::format("{}_clip", producer_id);
+  const auto video = fmt::format(fmt::runtime(app.h264_clip_gst_pipeline),
+                                 fmt::arg("session_id", listener_id),
+                                 fmt::arg("producer_id", producer_id),
+                                 fmt::arg("width", cfg.width),
+                                 fmt::arg("height", cfg.height),
+                                 fmt::arg("fps", cfg.fps),
+                                 fmt::arg("bitrate", cfg.bitrate),
+                                 fmt::arg("vbv_buffer_size", cfg.bitrate / std::max(1, cfg.fps)),
+                                 fmt::arg("slices_per_frame", 1),
+                                 fmt::arg("color_range", "mpeg2"),
+                                 fmt::arg("color_space", "bt709"));
+  const auto audio = fmt::format(fmt::runtime(app.opus_clip_gst_pipeline),
+                                 fmt::arg("session_id", listener_id),
+                                 fmt::arg("producer_id", producer_id),
+                                 fmt::arg("channels", 2),
+                                 fmt::arg("bitrate", 96000),
+                                 fmt::arg("packet_duration", 20));
+  return fmt::format("{}\n{}", video, audio);
+}
+
+static void run_clip_pipeline(const std::shared_ptr<Recorder> &recorder,
+                              const events::App &app,
+                              const wolf::config::GstClipCfg &cfg,
+                              const std::shared_ptr<immer::atom<gst_video_context::gst_context_ptr>> &video_context) {
+  std::string pipeline;
+  try {
+    pipeline = build_pipeline(app, recorder->id, cfg);
+  } catch (const fmt::format_error &e) {
+    logs::log(logs::error, "[GSTREAMER] Invalid clip pipeline template: {}", e.what());
+    return;
+  }
+  logs::log(logs::debug, "Starting clip pipeline: \n{}", pipeline);
+
+  NeedContextData context_data{.device_path = app.render_node, .gst_context = video_context};
+  GSource *keyframe_timer = nullptr;
+
+  run_pipeline(pipeline, [&](auto gst_pipeline) {
+    {
+      std::lock_guard lock(recorder->state_mutex);
+      recorder->pipeline = gst_pipeline;
+    }
+    auto bus = gst_pipeline_get_bus(GST_PIPELINE(gst_pipeline.get()));
+    gst_bus_set_sync_handler(bus, bus_sync_handler, &context_data, nullptr);
+    gst_object_unref(bus);
+
+    // The clip has a timeline of its own, without the pauses of the stream.
+    // A paused or lagging recorder drops the oldest data, the default audio source would queue all of it
+    for (const auto *kind : {"video", "audio"}) {
+      const auto name = fmt::format("interpipesrc_{}_clip_{}", recorder->id, kind);
+      if (auto src = gst_bin_get_by_name(GST_BIN(gst_pipeline.get()), name.c_str())) {
+        gst_util_set_object_arg(G_OBJECT(src), "stream-sync", "restart-ts");
+        gst_util_set_object_arg(G_OBJECT(src), "leaky-type", "downstream");
+        auto pad = gst_element_get_static_pad(src, "src");
+        gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, drop_ahead, nullptr, nullptr);
+        gst_object_unref(pad);
+        gst_object_unref(src);
+      }
+    }
+
+    auto video_sink = gst_bin_get_by_name(GST_BIN(gst_pipeline.get()), "wolf_clip_video");
+    GstAppSinkCallbacks video_callbacks = {nullptr};
+    video_callbacks.new_sample = on_video_sample;
+    gst_app_sink_set_callbacks(GST_APP_SINK(video_sink), &video_callbacks, recorder.get(), nullptr);
+
+    auto audio_sink = gst_bin_get_by_name(GST_BIN(gst_pipeline.get()), "wolf_clip_audio");
+    GstAppSinkCallbacks audio_callbacks = {nullptr};
+    audio_callbacks.new_sample = on_audio_sample;
+    gst_app_sink_set_callbacks(GST_APP_SINK(audio_sink), &audio_callbacks, recorder.get(), nullptr);
+    gst_object_unref(audio_sink);
+
+    keyframe_timer = g_timeout_source_new_seconds(KEYFRAME_INTERVAL_SEC);
+    // The timer keeps the reference to the video sink
+    g_source_set_callback(keyframe_timer, force_keyframe, video_sink, gst_object_unref);
+    g_source_attach(keyframe_timer, g_main_context_get_thread_default());
+
+    // run_pipeline sets PLAYING once this returns, what changed before anyone listened has to be applied after that
+    auto first_state = g_idle_source_new();
+    g_source_set_callback(first_state, apply_first_state, recorder.get(), nullptr);
+    g_source_attach(first_state, g_main_context_get_thread_default());
+    g_source_unref(first_state);
+
+    return immer::array<immer::box<events::EventBusHandlers>>{};
+  });
+
+  {
+    std::lock_guard lock(recorder->state_mutex);
+    // A handler may have started it again during the teardown of run_pipeline
+    if (recorder->pipeline) {
+      gst_element_set_state(recorder->pipeline.get(), GST_STATE_NULL);
+      recorder->pipeline.reset();
+    }
+  }
+  if (keyframe_timer) {
+    g_source_destroy(keyframe_timer);
+    g_source_unref(keyframe_timer);
+  }
+}
+
+/**
+ * Records what `recorder` is about until one of the handlers of `follow` stops it,
+ * those are the ones that know when that changes. A recorder that fails still answers, with no clip.
+ */
+static void run_recorder(const std::shared_ptr<Recorder> &recorder,
+                         const events::App &app,
+                         const wolf::config::GstClipCfg &cfg,
+                         const std::filesystem::path &clips_dir,
+                         const std::shared_ptr<events::EventBusType> &event_bus,
+                         const std::shared_ptr<immer::atom<gst_video_context::gst_context_ptr>> &video_context,
+                         const std::function<immer::array<immer::box<events::EventBusHandlers>>()> &follow) {
+  // Not tied to the pipeline, they have to outlive one that fails
+  const auto handlers = follow().push_back(event_bus->register_handler<immer::box<events::SaveClipEvent>>(
+      [recorder, clips_dir, event_bus](const immer::box<events::SaveClipEvent> &ev) {
+        if (recorder->watched_by(ev->session_id)) {
+          // Writing the file would block whoever fired the event
+          std::thread(save_clip, recorder->recording.load(), clips_dir, ev->session_id, event_bus).detach();
+        }
+      }));
+
+  run_clip_pipeline(recorder, app, cfg, video_context);
+
+  if (!recorder->stopped) {
+    logs::log(logs::error, "[GSTREAMER] The clip recorder of {} failed, no clip can be saved", recorder->id);
+    recorder->recording.store(Recording{});
+    recorder->stopped.wait(false);
+  }
+}
+
+void start_session_recorder(immer::box<events::StreamSession> session,
+                            const wolf::config::GstClipCfg &cfg,
+                            const std::filesystem::path &clips_dir,
+                            std::shared_ptr<immer::atom<gst_video_context::gst_context_ptr>> video_context) {
+  // The atom can't be moved, make_shared would have to
+  std::shared_ptr<Recorder> recorder(
+      new Recorder{.id = session->session_id,
+                   .duration = static_cast<GstClockTime>(cfg.duration_sec) * GST_SECOND,
+                   .watched_by =
+                       [session](const std::string &session_id) {
+                         return session_id == session->session_id && *session->producer_id->load() == session_id;
+                       },
+                   .wanted_state =
+                       [session](const Recorder &recorder) {
+                         // In a lobby what's on screen is recorded by the recorder of the lobby
+                         if (*session->producer_id->load() != session->session_id) {
+                           return GST_STATE_NULL;
+                         }
+                         return recorder.disconnected || recorder.app_paused ? GST_STATE_PAUSED : GST_STATE_PLAYING;
+                       }});
+
+  const auto clip_cfg = fit_to_stream(cfg, session->display_mode.width, session->display_mode.height);
+  run_recorder(recorder, *session->app, clip_cfg, clips_dir, session->event_bus, video_context, [&] {
+    auto switch_producer_handler = session->event_bus->register_handler<immer::box<events::SwitchStreamProducerEvents>>(
+        [session, recorder](const immer::box<events::SwitchStreamProducerEvents> &ev) {
+          if (ev->session_id == session->session_id) {
+            apply_state(*recorder);
+          }
+        });
+
+    auto stop_handler = session->event_bus->register_handler<immer::box<events::StopStreamEvent>>(
+        [recorder](const immer::box<events::StopStreamEvent> &ev) {
+          if (ev->session_id == recorder->id) {
+            logs::log(logs::debug, "[GSTREAMER] Stopping clip pipeline: {}", recorder->id);
+            stop(*recorder);
+          }
+        });
+
+    return immer::array<immer::box<events::EventBusHandlers>>{
+        std::move(switch_producer_handler),
+        std::move(stop_handler),
+        pause_on<events::PauseStreamEvent>(session, recorder, &Recorder::disconnected, true),
+        pause_on<events::ResumeStreamEvent>(session, recorder, &Recorder::disconnected, false),
+        // A WebRTC client is back once it sends a new offer, its control channel is optional
+        pause_on<events::WebRTCSession>(session, recorder, &Recorder::disconnected, false),
+        pause_on<events::RunnerPauseEvent>(session, recorder, &Recorder::app_paused, true),
+        pause_on<events::RunnerResumeEvent>(session, recorder, &Recorder::app_paused, false)};
+  });
+}
+
+void start_lobby_recorder(events::Lobby lobby,
+                          std::shared_ptr<events::App> app,
+                          const wolf::config::GstClipCfg &cfg,
+                          const std::filesystem::path &clips_dir,
+                          std::shared_ptr<events::EventBusType> event_bus,
+                          std::shared_ptr<immer::atom<gst_video_context::gst_context_ptr>> video_context) {
+  // A session leaves its lobby when its client disconnects, so these are all playing
+  const auto players = lobby.connected_sessions;
+  std::shared_ptr<Recorder> recorder(new Recorder{
+      .id = lobby.id,
+      .duration = static_cast<GstClockTime>(cfg.duration_sec) * GST_SECOND,
+      .watched_by =
+          [players](const std::string &session_id) {
+            const auto sessions = players->load();
+            return std::any_of(sessions->begin(), sessions->end(), [&](const immer::box<std::string> &player) {
+              return *player == session_id;
+            });
+          },
+      .wanted_state =
+          [players](const Recorder &) { return players->load()->empty() ? GST_STATE_PAUSED : GST_STATE_PLAYING; }});
+
+  const auto clip_cfg = fit_to_stream(cfg, lobby.display_mode.width, lobby.display_mode.height);
+  run_recorder(recorder, *app, clip_cfg, clips_dir, event_bus, video_context, [&] {
+    // Players join and leave with one of these, after the lobby has been updated
+    auto switch_producer_handler = event_bus->register_handler<immer::box<events::SwitchStreamProducerEvents>>(
+        [recorder](const immer::box<events::SwitchStreamProducerEvents> &) { apply_state(*recorder); });
+
+    auto stop_handler = event_bus->register_handler<immer::box<events::StopLobbyEvent>>(
+        [recorder](const immer::box<events::StopLobbyEvent> &ev) {
+          if (ev->lobby_id == recorder->id) {
+            logs::log(logs::debug, "[GSTREAMER] Stopping clip pipeline: {}", recorder->id);
+            stop(*recorder);
+          }
+        });
+
+    return immer::array<immer::box<events::EventBusHandlers>>{std::move(switch_producer_handler),
+                                                              std::move(stop_handler)};
+  });
+}
+
+} // namespace streaming::clip

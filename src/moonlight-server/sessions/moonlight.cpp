@@ -4,6 +4,7 @@
 #include <sessions/common.hpp>
 #include <sessions/handlers.hpp>
 #include <state/sessions.hpp>
+#include <streaming/clip.hpp>
 #include <streaming/streaming.hpp>
 #include <streaming/webrtc.hpp>
 
@@ -138,6 +139,17 @@ setup_moonlight_handlers(const immer::box<state::AppState> &app_state,
                                             on_ready,
                                             session->event_bus);
           }).detach();
+
+          // Apps added through the API don't get clip pipelines until the config is loaded again
+          if (app_state->config->clip && !session->app->h264_clip_gst_pipeline.empty()) {
+            std::thread(streaming::clip::start_session_recorder,
+                        session,
+                        *app_state->config->clip,
+                        streaming::clip::clips_folder(app_state->host->local_base_state_folder,
+                                                      session->app_local_state_folder),
+                        app_state->gst_context)
+                .detach();
+          }
         } else {
           // Create virtual devices
           auto mouse = input::Mouse::create();

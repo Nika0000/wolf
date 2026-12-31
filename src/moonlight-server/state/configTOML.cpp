@@ -157,6 +157,10 @@ static const std::string DEFAULT_WEBRTC_AUDIO_PIPELINE =
     "audioconvert ! audioresample ! audio/x-raw, rate=48000, channels=2 !\n"
     "opusenc bitrate=96000 frame-size=10 inband-fec=true ! rtpopuspay pt={audio_pt} ! wolf_webrtc.";
 
+/* What reaches these is kept in memory by streaming::clip */
+static const std::string CLIP_VIDEO_SINK = "appsink name=wolf_clip_video sync=false async=false";
+static const std::string CLIP_AUDIO_SINK = "appsink name=wolf_clip_audio sync=false async=false";
+
 std::shared_ptr<immer::atom<immer::vector<immer::box<events::App>>>>
 parse_apps(const std::vector<BaseApp> &apps,
            const std::string &default_app_render_node,
@@ -167,6 +171,7 @@ parse_apps(const std::vector<BaseApp> &apps,
            const std::string &av1_video_params,
            const BaseAppAudioOverride &default_audio_settings,
            const GstWebRTCCfg &webrtc_settings,
+           const std::optional<GstClipCfg> &clip_settings,
            SessionsAtoms running_sessions,
            const std::shared_ptr<events::EventBusType> &ev_bus) {
 
@@ -249,6 +254,25 @@ parse_apps(const std::vector<BaseApp> &apps,
             app_audio_settings.source.value_or(default_audio_settings.source.value()),
             webrtc_settings.audio_pipeline.value_or(DEFAULT_WEBRTC_AUDIO_PIPELINE));
 
+        // Square pixels, not every player honours other ones
+        auto h264_clip_gst_pipeline =
+            clip_settings ? fmt::format("{} !\nvideorate max-rate={{fps}} !\n{} !\n"
+                                        "capsfilter caps=\"video/x-raw(ANY), pixel-aspect-ratio=1/1\" !\n{} !\n{}",
+                                        app_video_settings.source.value_or(default_video_settings.source.value()),
+                                        app_video_settings.video_params.value_or(h264_video_params),
+                                        clip_settings->h264_encoder.value_or(app_video_settings.h264_encoder.value_or(
+                                            default_video_settings.h264_encoder.value())),
+                                        CLIP_VIDEO_SINK)
+                          : "";
+        auto opus_clip_gst_pipeline =
+            clip_settings
+                ? fmt::format("{} !\n{} !\n{} !\n{}",
+                              app_audio_settings.source.value_or(default_audio_settings.source.value()),
+                              app_audio_settings.audio_params.value_or(default_audio_settings.audio_params.value()),
+                              app_audio_settings.opus_encoder.value_or(default_audio_settings.opus_encoder.value()),
+                              CLIP_AUDIO_SINK)
+                : "";
+
         return immer::box<events::App>{
             events::App{.base = {.title = app.title,
                                  .id = generate_app_id(app),
@@ -267,7 +291,9 @@ parse_apps(const std::vector<BaseApp> &apps,
                         .h264_webrtc_gst_pipeline = h264_webrtc_gst_pipeline,
                         .hevc_webrtc_gst_pipeline = hevc_webrtc_gst_pipeline,
                         .av1_webrtc_gst_pipeline = av1_webrtc_gst_pipeline,
-                        .opus_webrtc_gst_pipeline = opus_webrtc_gst_pipeline}};
+                        .opus_webrtc_gst_pipeline = opus_webrtc_gst_pipeline,
+                        .h264_clip_gst_pipeline = h264_clip_gst_pipeline,
+                        .opus_clip_gst_pipeline = opus_clip_gst_pipeline}};
       }) |                                                  //
       ranges::to<immer::vector<immer::box<events::App>>>(); //
 
@@ -362,6 +388,14 @@ Config load_or_default(const std::string &source,
                                                  .sink = default_gst_audio_settings.default_sink};
 
   auto webrtc_settings = cfg.gstreamer.webrtc.value_or(GstWebRTCCfg{});
+  std::optional<GstClipCfg> clip_settings;
+  if (cfg.gstreamer.clip && cfg.gstreamer.clip->enabled) {
+    if (cfg.gstreamer.clip->duration_sec > 0) {
+      clip_settings = cfg.gstreamer.clip;
+    } else {
+      logs::log(logs::error, "Clips are disabled, gstreamer.clip.duration_sec has to be positive");
+    }
+  }
 
   auto video_encoder = encoder_type(*h264_encoder);
   auto va_postproc = get_va_element_name("postproc", default_gst_render_node);
@@ -483,6 +517,7 @@ Config load_or_default(const std::string &source,
                                                               av1_video_params,
                                                               default_base_audio,
                                                               webrtc_settings,
+                                                              clip_settings,
                                                               running_sessions,
                                                               ev_bus)};
                   }) |
@@ -494,6 +529,7 @@ Config load_or_default(const std::string &source,
                 .config_source = source,
                 .support_hevc = hevc_encoder.has_value(),
                 .support_av1 = av1_encoder.has_value() && encoder_type(*av1_encoder) != SOFTWARE,
+                .clip = clip_settings,
                 .paired_clients = clients_atom,
                 .profiles = profiles_atom};
 }

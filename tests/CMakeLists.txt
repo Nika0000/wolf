@@ -23,7 +23,8 @@ set(SRC_LIST
         testRTSP.cpp
         testWolfAPI.cpp
         testBatchedSend.cpp
-        testWebRTC.cpp)
+        testWebRTC.cpp
+        testClip.cpp)
 
 if (UNIX AND NOT APPLE)
     if (LINK_RUST_WAYLAND)

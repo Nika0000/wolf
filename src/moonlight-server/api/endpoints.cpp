@@ -302,7 +302,9 @@ void UnixSocketServer::endpoint_StreamSessionCreate(const HTTPRequest &req, std:
       .h264_webrtc_gst_pipeline = sample_app->h264_webrtc_gst_pipeline,
       .hevc_webrtc_gst_pipeline = sample_app->hevc_webrtc_gst_pipeline,
       .av1_webrtc_gst_pipeline = sample_app->av1_webrtc_gst_pipeline,
-      .opus_webrtc_gst_pipeline = sample_app->opus_webrtc_gst_pipeline};
+      .opus_webrtc_gst_pipeline = sample_app->opus_webrtc_gst_pipeline,
+      .h264_clip_gst_pipeline = sample_app->h264_clip_gst_pipeline,
+      .opus_clip_gst_pipeline = sample_app->opus_clip_gst_pipeline};
 
   auto transport_name = ss.transport.get().value_or("moonlight");
   if (transport_name != "moonlight" && transport_name != "webrtc") {
@@ -418,7 +420,9 @@ void UnixSocketServer::endpoint_StreamSessionAdd(const HTTPRequest &req, std::sh
           .h264_webrtc_gst_pipeline = sample_app->h264_webrtc_gst_pipeline,
           .hevc_webrtc_gst_pipeline = sample_app->hevc_webrtc_gst_pipeline,
           .av1_webrtc_gst_pipeline = sample_app->av1_webrtc_gst_pipeline,
-          .opus_webrtc_gst_pipeline = sample_app->opus_webrtc_gst_pipeline};
+          .opus_webrtc_gst_pipeline = sample_app->opus_webrtc_gst_pipeline,
+          .h264_clip_gst_pipeline = sample_app->h264_clip_gst_pipeline,
+          .opus_clip_gst_pipeline = sample_app->opus_clip_gst_pipeline};
     }
 
     config::PairedClient choosen_client;
@@ -587,6 +591,91 @@ void UnixSocketServer::endpoint_StreamSessionStop(const HTTPRequest &req, std::s
     logs::log(logs::warning, "[API] Invalid event: {} - {}", req.body, session.error().what());
     auto res = GenericErrorResponse{.error = session.error().what()};
     send_http(socket, 500, rfl::json::write(res));
+  }
+}
+
+void UnixSocketServer::endpoint_StreamSessionSaveClip(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket) {
+  auto request = rfl::json::read<StreamSessionSaveClipRequest>(req.body);
+  if (!request) {
+    logs::log(logs::warning, "[API] Invalid event: {} - {}", req.body, request.error().what());
+    send_http(socket, 500, rfl::json::write(GenericErrorResponse{.error = request.error().what()}));
+    return;
+  }
+
+  const auto &session_id = request.value().session_id;
+  auto sessions = state_->app_state->running_sessions->load();
+  auto session = state::get_session_by_id(sessions.get(), session_id);
+  if (!session) {
+    logs::log(logs::warning, "[API] Invalid session_id: {}", session_id);
+    send_http(socket, 500, rfl::json::write(GenericErrorResponse{.error = "Invalid session_id"}));
+  } else if (session->app->h264_clip_gst_pipeline.empty() ||
+             (!session->app->start_virtual_compositor && *session->producer_id->load() == session->session_id)) {
+    logs::log(logs::warning, "[API] No clip is recorded for session: {}", session_id);
+    send_http(socket, 500, rfl::json::write(GenericErrorResponse{.error = "No clip is recorded for this session"}));
+  } else {
+    state_->app_state->event_bus->fire_event(
+        immer::box<events::SaveClipEvent>(events::SaveClipEvent{.session_id = session_id}));
+    send_http(socket, 200, rfl::json::write(GenericSuccessResponse{.success = true}));
+  }
+}
+
+void UnixSocketServer::endpoint_Clips(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket) {
+  auto res = ClipListResponse{.success = true,
+                              .clips = streaming::clip::list_clips(state_->app_state->host->local_base_state_folder)};
+  send_http(socket, 200, rfl::json::write(res));
+}
+
+void UnixSocketServer::send_clip_file(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket, bool thumbnail) {
+  // The server leaves the query percent-encoded, an id can have the spaces of an app title
+  auto query = SimpleWeb::QueryString::parse(req.query_string);
+  auto id = query.find("id");
+  if (id == query.end()) {
+    auto res = GenericErrorResponse{.error = "Invalid request format, expects 'id' as a query parameter"};
+    send_http(socket, 400, rfl::json::write(res));
+    return;
+  }
+
+  std::optional<std::string> content;
+  if (auto video = streaming::clip::find_clip(state_->app_state->host->local_base_state_folder, id->second)) {
+    content = utils::get_file_content(thumbnail ? streaming::clip::thumbnail_of(*video) : *video);
+  }
+  if (!content) {
+    logs::log(logs::warning, "[API] No clip file for id: {}", id->second);
+    send_http(socket, 404, rfl::json::write(GenericErrorResponse{.error = "Clip not found"}));
+    return;
+  }
+  send_http(socket,
+            200,
+            {"Content-Length: " + std::to_string(content->size()),
+             thumbnail ? "Content-Type: image/jpeg" : "Content-Type: video/mp4"},
+            *content);
+}
+
+void UnixSocketServer::endpoint_ClipVideo(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket) {
+  send_clip_file(req, socket, false);
+}
+
+void UnixSocketServer::endpoint_ClipThumbnail(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket) {
+  send_clip_file(req, socket, true);
+}
+
+void UnixSocketServer::endpoint_RemoveClip(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket) {
+  auto request = rfl::json::read<ClipDeleteRequest>(req.body);
+  if (!request) {
+    logs::log(logs::warning, "[API] Invalid event: {} - {}", req.body, request.error().what());
+    send_http(socket, 500, rfl::json::write(GenericErrorResponse{.error = request.error().what()}));
+    return;
+  }
+
+  const auto &id = request.value().id;
+  auto video = streaming::clip::find_clip(state_->app_state->host->local_base_state_folder, id);
+  if (!video) {
+    logs::log(logs::warning, "[API] Invalid clip id: {}", id);
+    send_http(socket, 404, rfl::json::write(GenericErrorResponse{.error = "Clip not found"}));
+  } else if (!streaming::clip::delete_clip(*video)) {
+    send_http(socket, 500, rfl::json::write(GenericErrorResponse{.error = "Failed to delete the clip"}));
+  } else {
+    send_http(socket, 200, rfl::json::write(GenericSuccessResponse{.success = true}));
   }
 }
 

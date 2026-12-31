@@ -83,10 +83,27 @@ struct GstWebRTCCfg {
   std::optional<std::string> audio_pipeline;
 };
 
+/**
+ * Keeps the last `duration_sec` of every session and lobby in memory, encoded apart from the stream, ready to be saved
+ * as MP4
+ */
+struct GstClipCfg {
+  bool enabled = false;
+  /* The largest size of a clip, which keeps the aspect ratio of the stream */
+  int width = 1920;
+  int height = 1080;
+  int fps = 30;
+  int bitrate = 8000; /* kbps */
+  int duration_sec = 30;
+  /* Replaces the H.264 encoder of the stream, the default VA-API ones run at a constant QP and ignore `bitrate` */
+  std::optional<std::string> h264_encoder;
+};
+
 struct GstreamerSettings {
   GstVideoCfg video;
   GstAudioCfg audio;
   std::optional<GstWebRTCCfg> webrtc;
+  std::optional<GstClipCfg> clip;
 };
 
 struct AppCMD {

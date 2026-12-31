@@ -269,6 +269,19 @@ UnixSocketServer::UnixSocketServer(boost::asio::io_context &io_context,
 
   state_->http.add(
       HTTPMethod::POST,
+      "/api/v1/sessions/clip",
+      {
+          .summary = "Save the latest gameplay of a stream session",
+          .description = "Clips have to be enabled in [gstreamer.clip], the file is written in the background: "
+                         "a ClipSavedEvent reports its id.",
+          .request_description = APIDescription{.json_schema = rfl::json::to_schema<StreamSessionSaveClipRequest>()},
+          .response_description = {{200, {.json_schema = rfl::json::to_schema<GenericSuccessResponse>()}},
+                                   {500, {.json_schema = rfl::json::to_schema<GenericErrorResponse>()}}},
+          .handler = [this](auto req, auto socket) { endpoint_StreamSessionSaveClip(req, socket); },
+      });
+
+  state_->http.add(
+      HTTPMethod::POST,
       "/api/v1/sessions/input",
       {
           .summary = "Handle input for a stream session",
@@ -361,6 +374,52 @@ UnixSocketServer::UnixSocketServer(boost::asio::io_context &io_context,
       });
 
   /**
+   * Clips API
+   */
+
+  state_->http.add(HTTPMethod::GET,
+                   "/api/v1/clips",
+                   {
+                       .summary = "Get all the saved clips",
+                       .description = "Returns the clips of every app and lobby, newest first.",
+                       .response_description = {{200, {.json_schema = rfl::json::to_schema<ClipListResponse>()}}},
+                       .handler = [this](auto req, auto socket) { endpoint_Clips(req, socket); },
+                   });
+
+  state_->http.add(
+      HTTPMethod::GET,
+      "/api/v1/clips/video",
+      {
+          .summary = "Download a saved clip",
+          .description = "Returns the MP4 of the clip with the id of the query parameter, percent-encoded ex: "
+                         "/api/v1/clips/video?id=profile/Steam/2026-01-31_18-30-00.000",
+          .response_description = {{404, {.json_schema = rfl::json::to_schema<GenericErrorResponse>()}}},
+          .handler = [this](auto req, auto socket) { endpoint_ClipVideo(req, socket); },
+      });
+
+  state_->http.add(
+      HTTPMethod::GET,
+      "/api/v1/clips/thumbnail",
+      {
+          .summary = "Get the thumbnail of a saved clip",
+          .description = "Returns a JPEG of the clip with the id of the query parameter, percent-encoded ex: "
+                         "/api/v1/clips/thumbnail?id=profile/Steam/2026-01-31_18-30-00.000",
+          .response_description = {{404, {.json_schema = rfl::json::to_schema<GenericErrorResponse>()}}},
+          .handler = [this](auto req, auto socket) { endpoint_ClipThumbnail(req, socket); },
+      });
+
+  state_->http.add(HTTPMethod::POST,
+                   "/api/v1/clips/delete",
+                   {
+                       .summary = "Delete a saved clip",
+                       .request_description = APIDescription{.json_schema = rfl::json::to_schema<ClipDeleteRequest>()},
+                       .response_description = {{200, {.json_schema = rfl::json::to_schema<GenericSuccessResponse>()}},
+                                                {404, {.json_schema = rfl::json::to_schema<GenericErrorResponse>()}},
+                                                {500, {.json_schema = rfl::json::to_schema<GenericErrorResponse>()}}},
+                       .handler = [this](auto req, auto socket) { endpoint_RemoveClip(req, socket); },
+                   });
+
+  /**
    * Utils
    */
   state_->http.add(HTTPMethod::GET,
@@ -415,10 +474,12 @@ void UnixSocketServer::sse_keepalive(const boost::system::error_code &e) {
 }
 
 void UnixSocketServer::sse_broadcast(const std::string &payload) {
+  // The writes outlive this call, so does the buffer they read from
+  const auto data = std::make_shared<const std::string>(payload);
   for (auto &socket : state_->sockets) {
     boost::asio::async_write(socket->socket,
-                             boost::asio::buffer(payload),
-                             [this, socket](const boost::system::error_code &ec, std::size_t /*length*/) {
+                             boost::asio::buffer(*data),
+                             [this, socket, data](const boost::system::error_code &ec, std::size_t /*length*/) {
                                if (ec) {
                                  logs::log(logs::debug, "[API] Error sending event: {}", ec.message());
                                  close(*socket);
@@ -448,13 +509,14 @@ void UnixSocketServer::send_http(std::shared_ptr<UnixSocket> socket,
                                  const std::vector<std::string_view> &http_headers,
                                  std::string_view body) {
   auto http_reply = fmt::format("HTTP/1.0 {} OK\r\n{}\r\n\r\n{}", status_code, fmt::join(http_headers, "\r\n"), body);
-  send_data(socket, http_reply);
+  send_data(socket, std::move(http_reply));
 }
 
-void UnixSocketServer::send_data(std::shared_ptr<UnixSocket> socket, std::string_view data) {
+void UnixSocketServer::send_data(std::shared_ptr<UnixSocket> socket, std::string data) {
+  const auto buffer = std::make_shared<const std::string>(std::move(data));
   boost::asio::async_write(socket->socket,
-                           boost::asio::buffer(data),
-                           [this, socket](const boost::system::error_code &ec, std::size_t /*length*/) {
+                           boost::asio::buffer(*buffer),
+                           [this, socket, buffer](const boost::system::error_code &ec, std::size_t /*length*/) {
                              if (ec) {
                                logs::log(logs::error, "[API] Error sending data: {}", ec.message());
                                close(*socket);

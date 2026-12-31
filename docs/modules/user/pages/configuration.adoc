@@ -439,6 +439,59 @@ In order to automatically pick up the right encoder at runtime based on the user
 
 You can read more about gstreamer and custom pipelines in the xref:gstreamer.adoc[] page.
 
+=== Clips
+
+Wolf can keep the latest gameplay of each session and lobby in memory, ready to be saved as an MP4.
+It's disabled by default, enable it with:
+
+[source,toml]
+....
+[gstreamer.clip]
+enabled = true
+width = 1920        #<1>
+height = 1080
+fps = 30
+bitrate = 8000      #<2>
+duration_sec = 30   #<3>
+....
+
+<1> `width` and `height` are the largest size of a clip, which keeps the aspect ratio of the virtual display:
+with these values a 2560x1080 one is recorded at 1920x810. The frame rate is independent of what Moonlight asked for.
+A clip can't add detail or frames that the virtual display doesn't have.
+<2> In kbps. The default VA-API encoders run at a constant QP and ignore it, set `h264_encoder` to replace them.
+<3> Up to two seconds more are kept, the clip has to start on a keyframe.
+
+Nothing is recorded while the client is disconnected or the app is paused through the API,
+the clip continues where it left off.
+
+A lobby has a single clip, however many players are in it: it records while at least one of them is connected,
+any of them can save it, and it goes in the folder of the lobby's app.
+The clip of a player is dropped when they join a lobby and starts over once they leave,
+and a lobby's clip can only be saved from inside the lobby.
+
+Save a clip with `POST /api/v1/sessions/clip` and the body `{"session_id": "..."}`.
+The file is written in the background to `$HOST_APPS_STATE_FOLDER/clips/<app_state_folder>/<app title>/`
+(owned by the user running Wolf), with a JPEG thumbnail next to it.
+A `ClipSavedEvent` on `/api/v1/events` then reports its `clip_id`, which is absent when no clip could be saved. +
+Apps added with `/api/v1/apps/add` are recorded once Wolf has been restarted.
+
+Saved clips are managed through the same API, the id of a clip is its path inside the `clips` folder
+without the extension:
+
+- `GET /api/v1/clips` lists them, newest first.
+- `GET /api/v1/clips/video?id=...` returns the MP4 and `GET /api/v1/clips/thumbnail?id=...` the JPEG,
+percent-encode the id.
+- `POST /api/v1/clips/delete` with the body `{"id": "..."}` removes both.
+
+Wolf never removes clips on its own.
+
+[NOTE]
+====
+The clip is a second encode of the game, on the same GPU as the stream: it takes some GPU time, memory and, on NVIDIA,
+one more NVENC session per client, or one per lobby. It takes roughly `bitrate * duration_sec / 8` of RAM per clip
+(30 MB with the defaults). Leave it disabled when you're encoding in software.
+====
+
 === Set Window compositor
 
 Our Docker images support both https://swaywm.org/[Sway] and https://github.com/ValveSoftware/gamescope[Gamescope] compositor.

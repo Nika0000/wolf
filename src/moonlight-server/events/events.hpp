@@ -91,6 +91,10 @@ struct App {
   std::string hevc_webrtc_gst_pipeline = "";
   std::string av1_webrtc_gst_pipeline = "";
   std::string opus_webrtc_gst_pipeline = "";
+
+  /* The clip recorder, empty when clips are disabled */
+  std::string h264_clip_gst_pipeline = "";
+  std::string opus_clip_gst_pipeline = "";
 };
 
 struct Profile {
@@ -129,6 +133,14 @@ struct Lobby {
    * The app that is currently running in the lobby
    */
   std::shared_ptr<Runner> runner;
+  /**
+   * The one of the CreateLobbyEvent, the clips of the lobby are filed after it
+   */
+  std::string runner_state_folder = "";
+  /**
+   * What the producer of the lobby outputs
+   */
+  virtual_display::DisplayMode display_mode = {};
 
   /**
    * A list of all currently connected sessions by their session_id
@@ -152,6 +164,11 @@ struct Lobby {
    * A queue of devices that will be plugged into the runner when ready
    */
   std::shared_ptr<events::devices_atom_queue> plugged_devices_queue = std::make_shared<events::devices_atom_queue>();
+
+  /**
+   * Set by the first session to join, a lobby has a single clip recorder
+   */
+  std::shared_ptr<std::atomic<bool>> clip_recorder_started = std::make_shared<std::atomic<bool>>(false);
 };
 
 struct VideoSettings {
@@ -393,6 +410,15 @@ struct SwitchStreamProducerEvents {
   std::string interpipe_src_id;
 };
 
+struct SaveClipEvent {
+  std::string session_id;
+};
+
+struct ClipSavedEvent {
+  std::string session_id;
+  std::optional<std::string> clip_id; // empty when the clip couldn't be saved
+};
+
 struct RTPVideoPingEvent {
   std::string client_ip;
   unsigned short client_port;
@@ -438,7 +464,9 @@ using EventBusHandlers = dp::handler_registration<immer::box<PlugDeviceEvent>,
                                                   immer::box<StopLobbyEvent>,
                                                   immer::box<SwitchStreamProducerEvents>,
                                                   immer::box<DockerContainerCreated>,
-                                                  immer::box<DockerContainerStopped>>;
+                                                  immer::box<DockerContainerStopped>,
+                                                  immer::box<SaveClipEvent>,
+                                                  immer::box<ClipSavedEvent>>;
 using EventBusType = dp::event_bus<immer::box<PlugDeviceEvent>,
                                    immer::box<PairSignal>,
                                    immer::box<UnplugDeviceEvent>,
@@ -462,7 +490,9 @@ using EventBusType = dp::event_bus<immer::box<PlugDeviceEvent>,
                                    immer::box<StopLobbyEvent>,
                                    immer::box<SwitchStreamProducerEvents>,
                                    immer::box<DockerContainerCreated>,
-                                   immer::box<DockerContainerStopped>>;
+                                   immer::box<DockerContainerStopped>,
+                                   immer::box<SaveClipEvent>,
+                                   immer::box<ClipSavedEvent>>;
 using EventsVariant = std::variant<immer::box<PlugDeviceEvent>,
                                    immer::box<PairSignal>,
                                    immer::box<UnplugDeviceEvent>,
@@ -486,7 +516,9 @@ using EventsVariant = std::variant<immer::box<PlugDeviceEvent>,
                                    immer::box<StopLobbyEvent>,
                                    immer::box<SwitchStreamProducerEvents>,
                                    immer::box<DockerContainerCreated>,
-                                   immer::box<DockerContainerStopped>>;
+                                   immer::box<DockerContainerStopped>,
+                                   immer::box<SaveClipEvent>,
+                                   immer::box<ClipSavedEvent>>;
 
 /**
  * How a StreamSession reaches its client

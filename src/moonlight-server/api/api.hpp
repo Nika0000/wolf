@@ -5,6 +5,7 @@
 #include <events/reflectors.hpp>
 #include <moonlight/control.hpp>
 #include <state/data-structures.hpp>
+#include <streaming/clip.hpp>
 
 namespace wolf::api {
 
@@ -178,6 +179,19 @@ struct StreamSessionStopRequest {
   std::string session_id;
 };
 
+struct StreamSessionSaveClipRequest {
+  std::string session_id;
+};
+
+struct ClipListResponse {
+  bool success = true;
+  std::vector<streaming::clip::SavedClip> clips;
+};
+
+struct ClipDeleteRequest {
+  std::string id;
+};
+
 struct AppStateDeleteRequest {
   rfl::Description<"The paired client whose app state should be removed", std::string> client_id;
   rfl::Description<"The app whose on-disk state should be removed", std::string> app_id;
@@ -313,6 +327,7 @@ private:
   void endpoint_StreamSessionAdd(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
   void endpoint_StreamSessionStart(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
   void endpoint_StreamSessionStop(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
+  void endpoint_StreamSessionSaveClip(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
   void endpoint_StreamSessionHandleInput(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
   void endpoint_RunnerExec(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
 
@@ -327,6 +342,11 @@ private:
 
   void endpoint_RunnerStart(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
 
+  void endpoint_Clips(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
+  void endpoint_ClipVideo(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
+  void endpoint_ClipThumbnail(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
+  void endpoint_RemoveClip(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
+
   void endpoint_UpdateClientSettings(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
   void endpoint_GetIcon(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
   void endpoint_DockerInspectImage(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
@@ -340,7 +360,9 @@ private:
                  int status_code,
                  const std::vector<std::string_view> &http_headers,
                  std::string_view body);
-  void send_data(std::shared_ptr<UnixSocket> socket, std::string_view data);
+  void send_data(std::shared_ptr<UnixSocket> socket, std::string data);
+  /** Answers with the video, or the thumbnail, of the clip in the `id` query parameter */
+  void send_clip_file(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket, bool thumbnail);
 
   void handle_request(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
   void start_connection(std::shared_ptr<UnixSocket> socket);
