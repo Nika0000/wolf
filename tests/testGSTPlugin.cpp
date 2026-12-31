@@ -6,6 +6,7 @@
 
 using Catch::Matchers::Equals;
 
+#include <array>
 #include <gst-plugin/audio.hpp>
 #include <gst-plugin/video.hpp>
 #include <map>
@@ -170,8 +171,8 @@ TEST_CASE_METHOD(GStreamerTestsFixture, "RTP VIDEO data packets can be rebuilt f
     return reinterpret_cast<gst_moonlight_video::VideoRTPHeaders *>(packet.data());
   };
 
-  // One frame that fits a single FEC block, then one split in three
-  for (int frame_data_shards : {10, 100}) {
+  // Frames that need one, three and four FEC blocks
+  for (auto [frame_data_shards, expected_blocks] : {std::pair{10, 1}, std::pair{100, 3}, std::pair{700, 4}}) {
     auto payload =
         std::string(frame_data_shards * data_payload_size - sizeof(gst_moonlight_video::VideoShortHeader), 0);
     std::iota(payload.begin(), payload.end(), 0);
@@ -186,7 +187,7 @@ TEST_CASE_METHOD(GStreamerTestsFixture, "RTP VIDEO data packets can be rebuilt f
       int block_index = (header(packet)->packet.multiFecBlocks >> 4) & 0x3;
       blocks[block_index].push_back(std::move(packet));
     }
-    REQUIRE(blocks.size() == (frame_data_shards > 90 ? 3 : 1));
+    REQUIRE(blocks.size() == expected_blocks);
 
     for (auto &[block_index, shards] : blocks) {
       CAPTURE(frame_data_shards, block_index);
@@ -219,6 +220,61 @@ TEST_CASE_METHOD(GStreamerTestsFixture, "RTP VIDEO data packets can be rebuilt f
     }
 
     gst_buffer_list_unref(packets);
+    gst_buffer_unref(payload_buf);
+  }
+
+  g_object_unref(rtpmoonlightpay);
+}
+
+TEST_CASE_METHOD(GStreamerTestsFixture, "RTP VIDEO headers describe every FEC block", "[GSTPlugin]") {
+  auto rtpmoonlightpay = (gst_rtp_moonlight_pay_video *)g_object_new(gst_TYPE_rtp_moonlight_pay_video, nullptr);
+  constexpr int data_payload_size = 16;
+  rtpmoonlightpay->payload_size = MAX_RTP_HEADER_SIZE + data_payload_size;
+  rtpmoonlightpay->add_padding = true;
+
+  // FEC percentage, data packets in the frame, expected blocks: FEC disabled, the largest frame that three blocks
+  // can protect, the first one that needs four, and two too large to be fully protected
+  const std::vector<std::array<int, 3>> cases = {{0, 10, 1}, {20, 636, 3}, {20, 637, 4}, {20, 849, 4}, {20, 1100, 4}};
+  for (auto [fec_percentage, frame_data_shards, expected_blocks] : cases) {
+    rtpmoonlightpay->fec_percentage = fec_percentage;
+    auto payload =
+        std::string(frame_data_shards * data_payload_size - sizeof(gst_moonlight_video::VideoShortHeader), 0);
+    auto payload_buf = gst_buffer_new_and_fill(payload.size(), payload.c_str());
+    uint16_t next_sequence_number = rtpmoonlightpay->cur_seq_number;
+
+    // Two frames, so that sequence numbers have to carry over
+    for (int frame = 0; frame < 2; frame++) {
+      CAPTURE(fec_percentage, frame_data_shards, frame);
+      auto packets = gst_moonlight_video::split_into_rtp(rtpmoonlightpay, payload_buf);
+      const int total_packets = gst_buffer_list_length(packets);
+
+      int first = 0, block = 0, data_packets = 0;
+      for (; first < total_packets; block++) {
+        auto first_packet = gst_buffer_copy_content(gst_buffer_list_get(packets, first));
+        const auto fec_info =
+            reinterpret_cast<gst_moonlight_video::VideoRTPHeaders *>(first_packet.data())->packet.fecInfo;
+        const int data_shards = fec_info >> 22;
+        // Same formula as the client
+        const int parity_shards = (data_shards * ((fec_info >> 4) & 0xFF) + 99) / 100;
+        REQUIRE(data_shards > 0);
+        REQUIRE(first + data_shards + parity_shards <= total_packets);
+
+        for (int shard = 0; shard < data_shards + parity_shards; shard++) {
+          auto content = gst_buffer_copy_content(gst_buffer_list_get(packets, first + shard));
+          auto header = reinterpret_cast<gst_moonlight_video::VideoRTPHeaders *>(content.data());
+          REQUIRE(boost::endian::big_to_native(header->rtp.sequenceNumber) == next_sequence_number++);
+          REQUIRE(((header->packet.fecInfo >> 12) & 0x3FF) == shard);
+          REQUIRE((header->packet.fecInfo >> 22) == data_shards);
+          REQUIRE(((header->packet.multiFecBlocks >> 4) & 0x3) == block);
+          REQUIRE(((header->packet.multiFecBlocks >> 6) & 0x3) == expected_blocks - 1);
+        }
+        first += data_shards + parity_shards;
+        data_packets += data_shards;
+      }
+      CHECK(block == expected_blocks);
+      CHECK(data_packets == frame_data_shards);
+      gst_buffer_list_unref(packets);
+    }
     gst_buffer_unref(payload_buf);
   }
 
