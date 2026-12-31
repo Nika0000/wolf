@@ -147,15 +147,15 @@ static void update_fec_info(const gst_rtp_moonlight_pay_video &rtpmoonlightpay,
                             int fec_percentage,
                             int block_index = 0,
                             int last_block_index = 0) {
+  // Parity is already computed over these headers: changing streamPacketIndex or flags here breaks recovery
   rtp_packet->packet.frameIndex = rtpmoonlightpay.frame_num;
 
-  auto sequence_number = rtpmoonlightpay.cur_seq_number + shard_idx;
-  rtp_packet->packet.streamPacketIndex = sequence_number << 8;
   rtp_packet->packet.fecInfo = (shard_idx << 12 | data_shards << 22 | fec_percentage << 4);
   rtp_packet->packet.multiFecBlocks = (block_index << 4) | last_block_index;
   rtp_packet->packet.multiFecFlags = 0x10;
 
   rtp_packet->rtp.header = 0x80 | FLAG_EXTENSION;
+  uint32_t sequence_number = rtpmoonlightpay.cur_seq_number + shard_idx;
   rtp_packet->rtp.sequenceNumber = boost::endian::native_to_big((uint16_t)sequence_number);
 }
 
@@ -183,6 +183,29 @@ static BLOCKS determine_split(const gst_rtp_moonlight_pay_video &rtpmoonlightpay
           .fec_percentage = fec_percentage};
 }
 
+static void update_data_packets(const gst_rtp_moonlight_pay_video &rtpmoonlightpay,
+                                GstBufferList *rtp_packets,
+                                GstBuffer *inbuf,
+                                const BLOCKS &blocks,
+                                int block_index,
+                                int last_block_index) {
+  for (int shard_idx = 0; shard_idx < blocks.data_shards; shard_idx++) {
+    GstMapInfo data_info;
+    auto data_pkt = gst_buffer_list_get(rtp_packets, shard_idx);
+    gst_buffer_map(data_pkt, &data_info, GST_MAP_WRITE);
+
+    update_fec_info(rtpmoonlightpay,
+                    (VideoRTPHeaders *)(data_info.data),
+                    shard_idx,
+                    blocks.data_shards,
+                    blocks.fec_percentage,
+                    block_index,
+                    last_block_index);
+    gst_copy_timestamps(inbuf, data_pkt);
+    gst_buffer_unmap(data_pkt, &data_info);
+  }
+}
+
 /**
  * Given the RTP packets that contains payload,
  * will generate extra RTP packets with the FEC information.
@@ -208,6 +231,9 @@ static void generate_fec_packets(const gst_rtp_moonlight_pay_video &rtpmoonlight
               nr_shards,
               DATA_SHARDS_MAX);
     gst_buffer_unref(rtp_payload);
+    // The client still needs the block headers to accept the frame
+    blocks.fec_percentage = 0;
+    update_data_packets(rtpmoonlightpay, rtp_packets, inbuf, blocks, block_index, last_block_index);
     return;
   }
 
@@ -233,21 +259,7 @@ static void generate_fec_packets(const gst_rtp_moonlight_pay_video &rtpmoonlight
   }
 
   // update FEC info of the already created RTP packets
-  for (int shard_idx = 0; shard_idx < blocks.data_shards; shard_idx++) {
-    GstMapInfo data_info;
-    auto data_pkt = gst_buffer_list_get(rtp_packets, shard_idx);
-    gst_buffer_map(data_pkt, &data_info, GST_MAP_WRITE);
-
-    update_fec_info(rtpmoonlightpay,
-                    (VideoRTPHeaders *)(data_info.data),
-                    shard_idx,
-                    blocks.data_shards,
-                    blocks.fec_percentage,
-                    block_index,
-                    last_block_index);
-    gst_copy_timestamps(inbuf, data_pkt);
-    gst_buffer_unmap(data_pkt, &data_info);
-  }
+  update_data_packets(rtpmoonlightpay, rtp_packets, inbuf, blocks, block_index, last_block_index);
 
   // Push back the newly created RTP packets with the FEC info
   for (int shard_idx = blocks.data_shards; shard_idx < nr_shards; shard_idx++) {
@@ -273,7 +285,7 @@ static void generate_fec_packets(const gst_rtp_moonlight_pay_video &rtpmoonlight
 }
 
 /**
- * Given a list of RTP packets will split them in 3 macro blocks of:
+ * Given a list of RTP packets will split them in 3 or 4 macro blocks of:
  * [Payloads + FEC], [Payloads + FEC], [Payloads + FEC]
  *
  * Returns a new linear list of all the blocks
@@ -285,8 +297,10 @@ static GstBufferList *generate_fec_multi_blocks(gst_rtp_moonlight_pay_video *rtp
                                                 GstBuffer *inbuf) {
   auto rtp_packets_size = gst_buffer_list_length(rtp_packets);
 
-  constexpr auto nr_blocks = 3;
-  constexpr auto last_block_index = 2 << 6;
+  // The protocol allows 4 blocks; the fourth is only used when 3 are too large to carry their parity
+  const auto max_block_data_shards = DATA_SHARDS_MAX * 100 / (100 + rtpmoonlightpay->fec_percentage);
+  const int nr_blocks = data_shards > 3 * max_block_data_shards ? 4 : 3;
+  const int last_block_index = (nr_blocks - 1) << 6;
 
   GstBufferList *final_packets = gst_buffer_list_new(); // we'll increase the size on each block iteration
 
@@ -341,6 +355,8 @@ static GstBufferList *split_into_rtp(gst_rtp_moonlight_pay_video *rtpmoonlightpa
       generate_fec_packets(*rtpmoonlightpay, rtp_packets, inbuf, 0, 0);
       rtpmoonlightpay->cur_seq_number += gst_buffer_list_length(rtp_packets);
     }
+  } else {
+    rtpmoonlightpay->cur_seq_number += gst_buffer_list_length(rtp_packets);
   }
 
   rtpmoonlightpay->frame_num++;
