@@ -104,24 +104,23 @@ static bool is_known_broken_encoder(const VkPhysicalDeviceProperties &props) {
   return false;
 }
 
-bool supports_video_encode(std::string_view render_node, std::string_view codec) {
-  std::string codec_str{codec};
-  std::string node_str{render_node};
+/* The index of the physical device behind `node_str`, only when it can encode `codec_str` */
+static std::optional<guint> encoder_device_index(const std::string &node_str, const std::string &codec_str) {
   auto extension = extension_for_codec(codec_str);
   if (!extension) {
     logs::log(logs::warning, "No Vulkan encoder extension for codec {}", codec_str);
-    return false;
+    return std::nullopt;
   }
 
   auto pci_ids = pci_ids_for_render_node(node_str);
   if (!pci_ids) {
     logs::log(logs::debug, "Cannot resolve the GPU behind {}, skipping the Vulkan encoders", node_str);
-    return false;
+    return std::nullopt;
   }
 
   auto *instance = shared_instance();
   if (!instance) {
-    return false;
+    return std::nullopt;
   }
 
   /* Match the physical device by PCI vendor:device IDs. Two identical GPUs share the
@@ -141,7 +140,7 @@ bool supports_video_encode(std::string_view render_node, std::string_view codec)
                 "(VCN 1.0, falling back to the other encoders)",
                 node_str,
                 device_name);
-      return false;
+      return std::nullopt;
     }
 
     /* The same check gstvulkan.c's plugin init runs before registering the encoders:
@@ -157,11 +156,49 @@ bool supports_video_encode(std::string_view render_node, std::string_view codec)
               node_str,
               i,
               supported ? "supported" : "not supported");
-    return supported;
+    return supported ? std::optional<guint>(i) : std::nullopt;
   }
 
   logs::log(logs::debug, "No Vulkan physical device matches the GPU behind {}", node_str);
-  return false;
+  return std::nullopt;
+}
+
+bool supports_video_encode(std::string_view render_node, std::string_view codec) {
+  return encoder_device_index(std::string{render_node}, std::string{codec}).has_value();
+}
+
+bool supports_hevc_main10_encode(std::string_view render_node) {
+  auto index = encoder_device_index(std::string{render_node}, "h265");
+  if (!index) {
+    return false;
+  }
+
+  auto *instance = shared_instance();
+  auto get_capabilities = reinterpret_cast<PFN_vkGetPhysicalDeviceVideoCapabilitiesKHR>(
+      gst_vulkan_instance_get_proc_address(instance, "vkGetPhysicalDeviceVideoCapabilitiesKHR"));
+  if (!get_capabilities) {
+    return false;
+  }
+
+  VkVideoEncodeH265ProfileInfoKHR h265_profile{.sType = VK_STRUCTURE_TYPE_VIDEO_ENCODE_H265_PROFILE_INFO_KHR,
+                                               .stdProfileIdc = STD_VIDEO_H265_PROFILE_IDC_MAIN_10};
+  VkVideoProfileInfoKHR profile{.sType = VK_STRUCTURE_TYPE_VIDEO_PROFILE_INFO_KHR,
+                                .pNext = &h265_profile,
+                                .videoCodecOperation = VK_VIDEO_CODEC_OPERATION_ENCODE_H265_BIT_KHR,
+                                .chromaSubsampling = VK_VIDEO_CHROMA_SUBSAMPLING_420_BIT_KHR,
+                                .lumaBitDepth = VK_VIDEO_COMPONENT_BIT_DEPTH_10_BIT_KHR,
+                                .chromaBitDepth = VK_VIDEO_COMPONENT_BIT_DEPTH_10_BIT_KHR};
+  VkVideoEncodeH265CapabilitiesKHR h265_caps{.sType = VK_STRUCTURE_TYPE_VIDEO_ENCODE_H265_CAPABILITIES_KHR};
+  VkVideoEncodeCapabilitiesKHR encode_caps{.sType = VK_STRUCTURE_TYPE_VIDEO_ENCODE_CAPABILITIES_KHR,
+                                           .pNext = &h265_caps};
+  VkVideoCapabilitiesKHR capabilities{.sType = VK_STRUCTURE_TYPE_VIDEO_CAPABILITIES_KHR, .pNext = &encode_caps};
+
+  auto *physical = gst_vulkan_physical_device_new(instance, *index);
+  bool supported = get_capabilities(physical->device, &profile, &capabilities) == VK_SUCCESS;
+  gst_object_unref(physical);
+
+  logs::log(logs::debug, "Vulkan HEVC Main10 encode on {}: {}", render_node, supported ? "supported" : "not supported");
+  return supported;
 }
 
 } // namespace vulkan_probe

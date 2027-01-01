@@ -333,6 +333,10 @@ payload_size={payload_size} fec_percentage={fec_percentage} min_required_fec_pac
 appsink sync=false max-buffers=1 drop=true name=wolf_udp_sink
 """
 
+# Stream HDR10 (HEVC Main10) to the clients that ask for it. Needs an AMD, Intel or NVIDIA GPU that can encode it,
+# Wolf logs at startup why HDR is not available
+hdr = false
+
 ######################
 # Default settings for the main encoders
 # To avoid repetition between H264, HEVC and AV1 encoders
@@ -374,6 +378,12 @@ vapostproc add-borders=true !
 video/x-raw(memory:VAMemory), format=NV12, width={width}, height={height}, pixel-aspect-ratio=1/1\
 """
 
+# HDR params must not set colorimetry, it follows the producer
+video_params_hdr = """
+vapostproc add-borders=true !
+video/x-raw(memory:VAMemory), format=P010_10LE, width={width}, height={height}, pixel-aspect-ratio=1/1\
+"""
+
 [gstreamer.video.defaults.vulkan]
 # The Vulkan encoders have no non-zero-copy path: waylanddisplaysrc (vulkan=true) does
 # the RGBA to NV12 conversion, so the encoder is linked directly. vulkanscale resizes
@@ -383,6 +393,10 @@ video/x-raw(memory:VAMemory), format=NV12, width={width}, height={height}, pixel
 video_params_zero_copy = """
 vulkanscale !
 video/x-raw(memory:VulkanImage), format=NV12, width={width}, height={height}, pixel-aspect-ratio=1/1\
+"""
+video_params_hdr = """
+vulkanscale !
+video/x-raw(memory:VulkanImage), format=P010_10LE, width={width}, height={height}, pixel-aspect-ratio=1/1\
 """
 
 ######################
@@ -396,6 +410,11 @@ encoder_pipeline = """
 vulkanh265enc aud=false b-frames=0 num-ref-frames=1 rate-control=cbr bitrate={bitrate} min-qp=20 idr-period=1024 !
 h265parse !
 video/x-h265, profile=main, stream-format=byte-stream\
+"""
+encoder_pipeline_hdr = """
+vulkanh265enc aud=false b-frames=0 num-ref-frames=1 rate-control=cbr bitrate={bitrate} min-qp=20 idr-period=1024 !
+h265parse !
+video/x-h265, profile=main-10, stream-format=byte-stream\
 """
 
 [[gstreamer.video.hevc_encoders]]
@@ -415,6 +434,11 @@ vah265enc aud=false b-frames=0 ref-frames=1 num-slices={slices_per_frame} bitrat
 h265parse !
 video/x-h265, profile=main, stream-format=byte-stream\
 """
+encoder_pipeline_hdr = """
+vah265enc aud=false b-frames=0 ref-frames=1 num-slices={slices_per_frame} bitrate={bitrate} cpb-size={vbv_buffer_size} min-qp=20 key-int-max=1024 rate-control=cbr target-usage=6 !
+h265parse !
+video/x-h265, profile=main-10, stream-format=byte-stream\
+"""
 
 [[gstreamer.video.hevc_encoders]]
 plugin_name = "qsv"
@@ -432,6 +456,11 @@ encoder_pipeline = """
 vah265lpenc aud=false b-frames=0 ref-frames=1 num-slices={slices_per_frame} bitrate={bitrate} cpb-size={vbv_buffer_size} min-qp=20 key-int-max=1024 rate-control=cbr target-usage=6 !
 h265parse !
 video/x-h265, profile=main, stream-format=byte-stream\
+"""
+encoder_pipeline_hdr = """
+vah265lpenc aud=false b-frames=0 ref-frames=1 num-slices={slices_per_frame} bitrate={bitrate} cpb-size={vbv_buffer_size} min-qp=20 key-int-max=1024 rate-control=cbr target-usage=6 !
+h265parse !
+video/x-h265, profile=main-10, stream-format=byte-stream\
 """
 
 [[gstreamer.video.hevc_encoders]]

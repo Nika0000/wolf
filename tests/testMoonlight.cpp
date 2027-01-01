@@ -30,6 +30,7 @@ TEST_CASE("LocalState load TOML", "[LocalState]") {
   REQUIRE(state.hostname == "Wolf");
   REQUIRE(state.uuid == "0000-1111-2222-3333");
   REQUIRE(state.support_hevc);
+  REQUIRE_FALSE(state.support_hdr);
 
   SECTION("Apps") {
     auto moonlight_profile = state::get_moonlight_profile(state);
@@ -119,6 +120,28 @@ TEST_CASE("Vulkan software bridge for non-compositor apps", "[LocalState]") {
   // Vulkan images and are disabled when the H264 encoder is Vulkan
   REQUIRE(software_app->hevc_gst_pipeline.empty());
   REQUIRE(software_app->av1_gst_pipeline.empty());
+}
+
+TEST_CASE("HDR is not advertised without an encoder that can do it", "[LocalState]") {
+  std::ifstream source("config.test.toml");
+  std::string config{std::istreambuf_iterator<char>(source), {}};
+  auto section = config.find("[gstreamer.video]");
+  REQUIRE(section != std::string::npos);
+  config.insert(config.find('\n', section) + 1, "hdr = true\n");
+  std::ofstream("config.hdr.test.toml") << config;
+
+  auto event_bus = std::make_shared<events::EventBusType>();
+  auto running_sessions = std::make_shared<immer::atom<immer::vector<events::StreamSession>>>();
+  auto state = state::load_or_default("config.hdr.test.toml", event_bus, running_sessions);
+
+  REQUIRE_FALSE(state.support_hdr);
+  auto moonlight_profile = state::get_moonlight_profile(state);
+  REQUIRE(moonlight_profile);
+  immer::vector<immer::box<events::App>> apps = moonlight_profile.value()->apps->load();
+  for (const auto &app : apps) {
+    REQUIRE_FALSE(app->base.support_hdr);
+    REQUIRE(app->hevc_hdr_gst_pipeline.empty());
+  }
 }
 
 TEST_CASE("Config migration keeps the user's settings", "[LocalState]") {

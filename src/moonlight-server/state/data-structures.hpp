@@ -89,6 +89,8 @@ struct Config {
   std::string config_source;
   bool support_hevc;
   bool support_av1;
+  /* Enabled in the config and the GPU can encode it */
+  bool support_hdr;
 
   /* Only set when clips are enabled */
   std::optional<wolf::config::GstClipCfg> clip;

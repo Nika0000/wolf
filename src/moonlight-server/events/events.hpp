@@ -95,6 +95,11 @@ struct App {
   /* The clip recorder, empty when clips are disabled */
   std::string h264_clip_gst_pipeline = "";
   std::string opus_clip_gst_pipeline = "";
+
+  /* Empty unless the app can stream HDR: what its producer outputs then and the HEVC Main10 pipelines */
+  std::string hdr_producer_buffer_caps = "";
+  std::string hevc_hdr_gst_pipeline = "";
+  std::string hevc_hdr_webrtc_gst_pipeline = "";
 };
 
 struct Profile {

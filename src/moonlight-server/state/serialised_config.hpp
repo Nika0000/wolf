@@ -45,6 +45,8 @@ struct PairedClient {
 struct GstEncoderDefault {
   std::string video_params;
   std::string video_params_zero_copy;
+  /* Zero copy only, outputs the 10-bit frames an HDR stream needs */
+  std::optional<std::string> video_params_hdr;
 };
 
 struct GstEncoder {
@@ -53,12 +55,14 @@ struct GstEncoder {
   std::optional<std::string> video_params;
   std::optional<std::string> video_params_zero_copy;
   std::string encoder_pipeline;
+  std::optional<std::string> encoder_pipeline_hdr;
 };
 
 struct GstVideoCfg {
   std::string default_source;
   std::string default_sink;
   std::map<std::string, GstEncoderDefault> defaults;
+  std::optional<bool> hdr;
 
   std::vector<GstEncoder> av1_encoders;
   std::vector<GstEncoder> hevc_encoders;

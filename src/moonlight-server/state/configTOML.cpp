@@ -128,12 +128,16 @@ std::optional<GstEncoder> get_encoder(std::string_view tech,
                                          .check_elements = {possible_vaapi_plugin, "vapostproc"},
                                          .video_params = encoder->video_params,
                                          .video_params_zero_copy = encoder->video_params_zero_copy,
-                                         .encoder_pipeline = encoder->encoder_pipeline};
+                                         .encoder_pipeline = encoder->encoder_pipeline,
+                                         .encoder_pipeline_hdr = encoder->encoder_pipeline_hdr};
       logs::log(logs::debug, "Checking if {} is available", possible_vaapi_plugin);
       if (is_available(vendor, encoder_node, tech, possible_encoder)) {
-        possible_encoder.encoder_pipeline = std::regex_replace(possible_encoder.encoder_pipeline,
-                                                               std::regex(fmt::format("va{}enc", tech)),
-                                                               possible_vaapi_plugin);
+        auto unsuffixed = std::regex(fmt::format("va{}enc", tech));
+        possible_encoder.encoder_pipeline =
+            std::regex_replace(possible_encoder.encoder_pipeline, unsuffixed, possible_vaapi_plugin);
+        if (auto hdr_pipeline = possible_encoder.encoder_pipeline_hdr) {
+          possible_encoder.encoder_pipeline_hdr = std::regex_replace(*hdr_pipeline, unsuffixed, possible_vaapi_plugin);
+        }
         logs::log(logs::info, "Detected multiple VAAPI capable devices, using {} encoder", possible_vaapi_plugin);
         return possible_encoder;
       }
@@ -146,6 +150,54 @@ std::optional<GstEncoder> get_encoder(std::string_view tech,
       logs::log(logs::warning, "Software {} encoder detected", tech);
     }
     return *encoder;
+  }
+  return std::nullopt;
+}
+
+/* The parts of a pipeline that change for an HDR stream */
+struct HdrVideoSettings {
+  std::string producer_buffer_caps;
+  std::string video_params;
+  std::string hevc_encoder;
+};
+
+/* What an HDR producer has to output to feed `encoder`, logs why when that can't be done */
+static std::optional<std::string>
+get_hdr_producer_caps(const GstEncoder &encoder, const std::string &render_node, const std::string &va_postproc) {
+  switch (encoder_type(encoder)) {
+  case VULKAN: {
+    if (vulkan_probe::supports_hevc_main10_encode(render_node)) {
+      return "video/x-raw(memory:VulkanImage),format=P010_10LE";
+    }
+    logs::log(logs::warning, "HDR is not available: {} can't encode HEVC Main10 with Vulkan", render_node);
+    break;
+  }
+  case VAAPI: {
+    auto element = std::find_if(encoder.check_elements.begin(), encoder.check_elements.end(), [](const auto &name) {
+      return name.ends_with("enc");
+    });
+    if (element == encoder.check_elements.end()) {
+      logs::log(logs::warning, "HDR is not available: no encoder in the check_elements of {}", encoder.plugin_name);
+      break;
+    }
+    // The encoder rejects linear P010 (no modifier), and vapostproc has to import what the producer exports
+    auto importable = gstreamer::get_dma_caps(va_postproc);
+    auto encodable = gstreamer::get_dma_caps(*element);
+    auto formats = encodable | //
+                   ranges::views::filter([&importable](const std::string &format) {
+                     return format.starts_with("P010:") &&
+                            std::find(importable.begin(), importable.end(), format) != importable.end();
+                   }) | //
+                   ranges::to<std::vector>();
+    if (!formats.empty()) {
+      return fmt::format("video/x-raw(memory:DMABuf), drm-format={{{}}}", utils::join(formats, ","));
+    }
+    logs::log(logs::warning, "HDR is not available: {} and {} share no tiled P010 format", *element, va_postproc);
+    break;
+  }
+  default: {
+    logs::log(logs::warning, "HDR is not available with the {} encoder", encoder.plugin_name);
+  }
   }
   return std::nullopt;
 }
@@ -199,6 +251,7 @@ parse_apps(const std::vector<BaseApp> &apps,
            const std::string &hevc_video_params,
            const std::string &av1_video_params,
            const std::string &vulkan_software_bridge,
+           const std::optional<HdrVideoSettings> &hdr_settings,
            const BaseAppAudioOverride &default_audio_settings,
            const GstWebRTCCfg &webrtc_settings,
            const std::optional<GstClipCfg> &clip_settings,
@@ -298,6 +351,22 @@ parse_apps(const std::vector<BaseApp> &apps,
             app_audio_settings.source.value_or(default_audio_settings.source.value()),
             webrtc_settings.audio_pipeline.value_or(DEFAULT_WEBRTC_AUDIO_PIPELINE));
 
+        // A per app video_params or hevc_encoder is written for 8-bit frames
+        auto support_hdr = hdr_settings && app.start_virtual_compositor.value_or(true) &&
+                           !(app.video && (app.video->video_params || app.video->hevc_encoder));
+        auto hdr_pipeline = [&](const std::string &sink) -> std::string {
+          return support_hdr ? fmt::format("{} !\n{} !\n{} !\n{}",
+                                           app_video_settings.source.value_or(default_video_settings.source.value()),
+                                           hdr_settings->video_params,
+                                           hdr_settings->hevc_encoder,
+                                           sink)
+                             : "";
+        };
+        auto hevc_hdr_gst_pipeline =
+            hdr_pipeline(app_video_settings.sink.value_or(default_video_settings.sink.value()));
+        auto hevc_hdr_webrtc_gst_pipeline =
+            hdr_pipeline(webrtc_settings.hevc_video_sink.value_or(DEFAULT_WEBRTC_HEVC_SINK));
+
         // Square pixels, not every player honours other ones
         auto h264_clip_gst_pipeline =
             clip_settings ? fmt::format("{} !\nvideorate max-rate={{fps}} !\n{} !\n"
@@ -320,7 +389,7 @@ parse_apps(const std::vector<BaseApp> &apps,
         return immer::box<events::App>{
             events::App{.base = {.title = app.title,
                                  .id = generate_app_id(app),
-                                 .support_hdr = false,
+                                 .support_hdr = support_hdr,
                                  .icon_png_path = app.icon_png_path},
                         .video_producer_buffer_caps = default_video_settings.producer_buffer_caps.value(),
                         .h264_gst_pipeline = h264_gst_pipeline,
@@ -337,7 +406,10 @@ parse_apps(const std::vector<BaseApp> &apps,
                         .av1_webrtc_gst_pipeline = av1_webrtc_gst_pipeline,
                         .opus_webrtc_gst_pipeline = opus_webrtc_gst_pipeline,
                         .h264_clip_gst_pipeline = h264_clip_gst_pipeline,
-                        .opus_clip_gst_pipeline = opus_clip_gst_pipeline}};
+                        .opus_clip_gst_pipeline = opus_clip_gst_pipeline,
+                        .hdr_producer_buffer_caps = support_hdr ? hdr_settings->producer_buffer_caps : "",
+                        .hevc_hdr_gst_pipeline = hevc_hdr_gst_pipeline,
+                        .hevc_hdr_webrtc_gst_pipeline = hevc_hdr_webrtc_gst_pipeline}};
       }) |                                                  //
       ranges::to<immer::vector<immer::box<events::App>>>(); //
 
@@ -421,8 +493,15 @@ Config load_or_default(const std::string &source,
    * the RGBA to NV12 conversion and vulkanscale resizes the frame on the GPU when it
    * doesn't match the client's resolution, so there is no conversion segment to fall
    * back to. Without zero copy, drop them so CUDA/VA take over. */
-  if (!use_zero_copy) {
-    logs::log(logs::info, "Zero copy disabled: skipping the Vulkan encoders");
+  /* Producers are shared by every codec, so a GPU whose Vulkan encoder can't do Main10 has to use VA for all of them
+   * to stream HDR */
+  bool hdr_requested = default_gst_video_settings.hdr.value_or(false);
+  bool vulkan_lacks_main10 = hdr_requested && (vendor == GPU_VENDOR::INTEL || vendor == GPU_VENDOR::AMD) &&
+                             !vulkan_probe::supports_hevc_main10_encode(default_gst_render_node);
+  if (!use_zero_copy || vulkan_lacks_main10) {
+    logs::log(logs::info,
+              "{}: skipping the Vulkan encoders",
+              use_zero_copy ? "No HEVC Main10 encode through Vulkan" : "Zero copy disabled");
     auto without_vulkan = [](std::vector<GstEncoder> encoders) {
       encoders.erase(std::remove_if(encoders.begin(),
                                     encoders.end(),
@@ -590,6 +669,24 @@ Config load_or_default(const std::string &source,
   if (av1_encoder && av1_video_params.empty())
     av1_video_params = sw_video_params;
 
+  std::optional<HdrVideoSettings> hdr_settings;
+  if (hdr_requested) {
+    if (!use_zero_copy) {
+      logs::log(logs::warning, "HDR is not available without the zero copy pipeline");
+    } else if (!hevc_encoder || !hevc_encoder->encoder_pipeline_hdr || !default_hevc.video_params_hdr) {
+      logs::log(logs::warning,
+                "HDR is not available: {} has no HDR pipeline, see encoder_pipeline_hdr and video_params_hdr",
+                hevc_encoder ? hevc_encoder->plugin_name : "the missing HEVC encoder");
+    } else if (encoder_type(*hevc_encoder) != encoder_type(*h264_encoder)) {
+      logs::log(logs::warning, "HDR is not available: the HEVC and H.264 encoders can't share producers");
+    } else if (auto caps = get_hdr_producer_caps(*hevc_encoder, default_gst_render_node, va_postproc)) {
+      hdr_settings = HdrVideoSettings{.producer_buffer_caps = *caps,
+                                      .video_params = bind_va_postproc(*default_hevc.video_params_hdr),
+                                      .hevc_encoder = *hevc_encoder->encoder_pipeline_hdr};
+      logs::log(logs::info, "HDR is available, using {} to encode it", hevc_encoder->plugin_name);
+    }
+  }
+
   auto clients_atom = std::make_shared<immer::atom<PairedClientList>>(paired_clients);
 
   /* Get profiles, for each app defined will merge with default settings */
@@ -608,6 +705,7 @@ Config load_or_default(const std::string &source,
                                            hevc_video_params,
                                            av1_video_params,
                                            encoder_type(*h264_encoder) == VULKAN ? VULKAN_SOFTWARE_BRIDGE : "",
+                                           hdr_settings,
                                            default_base_audio,
                                            webrtc_settings,
                                            clip_settings,
@@ -622,6 +720,7 @@ Config load_or_default(const std::string &source,
                 .config_source = source,
                 .support_hevc = hevc_encoder.has_value(),
                 .support_av1 = av1_encoder.has_value() && encoder_type(*av1_encoder) != SOFTWARE,
+                .support_hdr = hdr_settings.has_value(),
                 .clip = clip_settings,
                 .paired_clients = clients_atom,
                 .profiles = profiles_atom};
