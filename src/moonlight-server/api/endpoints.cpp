@@ -304,7 +304,9 @@ void UnixSocketServer::endpoint_StreamSessionCreate(const HTTPRequest &req, std:
       .av1_webrtc_gst_pipeline = sample_app->av1_webrtc_gst_pipeline,
       .opus_webrtc_gst_pipeline = sample_app->opus_webrtc_gst_pipeline,
       .h264_clip_gst_pipeline = sample_app->h264_clip_gst_pipeline,
-      .opus_clip_gst_pipeline = sample_app->opus_clip_gst_pipeline};
+      .opus_clip_gst_pipeline = sample_app->opus_clip_gst_pipeline,
+      .hevc_hdr_gst_pipeline = sample_app->hevc_hdr_gst_pipeline,
+      .hevc_hdr_webrtc_gst_pipeline = sample_app->hevc_hdr_webrtc_gst_pipeline};
 
   auto transport_name = ss.transport.get().value_or("moonlight");
   if (transport_name != "moonlight" && transport_name != "webrtc") {
@@ -422,7 +424,9 @@ void UnixSocketServer::endpoint_StreamSessionAdd(const HTTPRequest &req, std::sh
           .av1_webrtc_gst_pipeline = sample_app->av1_webrtc_gst_pipeline,
           .opus_webrtc_gst_pipeline = sample_app->opus_webrtc_gst_pipeline,
           .h264_clip_gst_pipeline = sample_app->h264_clip_gst_pipeline,
-          .opus_clip_gst_pipeline = sample_app->opus_clip_gst_pipeline};
+          .opus_clip_gst_pipeline = sample_app->opus_clip_gst_pipeline,
+          .hevc_hdr_gst_pipeline = sample_app->hevc_hdr_gst_pipeline,
+          .hevc_hdr_webrtc_gst_pipeline = sample_app->hevc_hdr_webrtc_gst_pipeline};
     }
 
     config::PairedClient choosen_client;
