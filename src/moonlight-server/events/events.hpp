@@ -414,6 +414,8 @@ struct SwitchStreamProducerEvents {
    * The source ID of the interpipe that will be used to produce the stream.
    */
   std::string interpipe_src_id;
+  /** Colour mode of that producer */
+  bool hdr = false;
 };
 
 struct SaveClipEvent {

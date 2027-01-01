@@ -344,6 +344,15 @@ struct ControlTerminatePacket {
   std::uint32_t reason = TERMINATE_REASON_GRACEFULL;
 };
 
+#pragma pack(push, 1)
+struct ControlHdrModePacket {
+  ControlPacket header = {.type = pkts::HDR_MODE, .length = sizeof(std::uint8_t) + sizeof(HdrMetadata)};
+  std::uint8_t enable = 0;
+  HdrMetadata metadata = {};
+};
+#pragma pack(pop)
+static_assert(sizeof(ControlHdrModePacket) == 31);
+
 struct ControlRumblePacket {
   ControlPacket header;
 

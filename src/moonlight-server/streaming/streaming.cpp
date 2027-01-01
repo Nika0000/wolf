@@ -400,6 +400,13 @@ static void configure_appsink(GstElement *appsink, UDPSink *udp_sink) {
 }
 } // namespace custom_sink
 
+static void force_idr(GstElement *pipeline) {
+  // Force IDR event, see: https://github.com/centricular/gstwebrtc-demos/issues/186
+  // https://gstreamer.freedesktop.org/documentation/additional/design/keyframe-force.html?gi-language=c
+  wolf::core::gstreamer::send_message(pipeline,
+                                      gst_structure_new("GstForceKeyUnit", "all-headers", G_TYPE_BOOLEAN, TRUE, NULL));
+}
+
 /**
  * Start VIDEO pipeline
  */
@@ -464,11 +471,7 @@ void start_streaming_video(immer::box<events::VideoSession> video_session,
         [sess_id = video_session->session_id, pipeline](const immer::box<events::IDRRequestEvent> &ctrl_ev) {
           if (ctrl_ev->session_id == sess_id) {
             logs::log(logs::debug, "[GSTREAMER] Forcing IDR");
-            // Force IDR event, see: https://github.com/centricular/gstwebrtc-demos/issues/186
-            // https://gstreamer.freedesktop.org/documentation/additional/design/keyframe-force.html?gi-language=c
-            wolf::core::gstreamer::send_message(
-                pipeline.get(),
-                gst_structure_new("GstForceKeyUnit", "all-headers", G_TYPE_BOOLEAN, TRUE, NULL));
+            force_idr(pipeline.get());
           }
         });
 
@@ -508,6 +511,8 @@ void start_streaming_video(immer::box<events::VideoSession> video_session,
               auto video_interpipe = fmt::format("{}_video", switch_ev->interpipe_src_id);
               g_object_set(src, "listen-to", video_interpipe.c_str(), nullptr);
               gst_object_unref(src);
+              // The new producer may have another colour space, the client needs its headers at once
+              force_idr(pipeline.get());
             } else {
               logs::log(logs::error, "[GSTREAMER] Failed to get video interpipesrc for {}", sess_id);
             }

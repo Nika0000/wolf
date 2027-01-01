@@ -139,6 +139,11 @@ std::shared_ptr<ENetPeer> to_shared_ptr(ENetPeer *peer) {
   });
 }
 
+static std::string hdr_mode_packet(bool hdr) {
+  auto packet = ControlHdrModePacket{.enable = hdr, .metadata = hdr ? HDR10_METADATA : HdrMetadata{}};
+  return {(char *)&packet, sizeof(packet)};
+}
+
 void run_control(int port,
                  const state::SessionsAtoms &running_sessions,
                  const std::shared_ptr<events::EventBusType> &event_bus,
@@ -154,19 +159,27 @@ void run_control(int port,
   // Shared with the delayed pause threads, which may outlive this function
   auto connected_clients = std::make_shared<immer::atom<enet_clients_map>>();
 
+  auto send_to_session = [connected_clients](std::string_view session_id, std::string_view plaintext) {
+    const enet_clients_map clients = *connected_clients->load();
+    for (auto &[peer, session] : clients) {
+      if (session->session_id == session_id) {
+        immer::box<std::shared_ptr<ENetPeer>> enet_client = {to_shared_ptr(peer)};
+        encrypt_and_send(plaintext, session->aes_key, enet_client);
+        return;
+      }
+    }
+    logs::log(logs::debug, "[ENET] Client not found for session: {}", session_id);
+  };
+
   auto stop_ev = event_bus->register_handler<immer::box<StopStreamEvent>>(
-      [connected_clients](const immer::box<StopStreamEvent> &ev) {
+      [send_to_session](const immer::box<StopStreamEvent> &ev) {
         auto terminate_pkt = ControlTerminatePacket{};
-        std::string plaintext = {(char *)&terminate_pkt, sizeof(terminate_pkt)};
-        const enet_clients_map clients = *connected_clients->load();
-        for (auto &[peer, session] : clients) {
-          if (session->session_id == ev->session_id) {
-            immer::box<std::shared_ptr<ENetPeer>> enet_client = {to_shared_ptr(peer)};
-            encrypt_and_send(plaintext, session->aes_key, enet_client);
-            return;
-          }
-        }
-        logs::log(logs::debug, "[ENET] Client not found for session: {}", ev->session_id);
+        send_to_session(ev->session_id, {(char *)&terminate_pkt, sizeof(terminate_pkt)});
+      });
+
+  auto switch_ev = event_bus->register_handler<immer::box<SwitchStreamProducerEvents>>(
+      [send_to_session](const immer::box<SwitchStreamProducerEvents> &ev) {
+        send_to_session(ev->session_id, hdr_mode_packet(ev->hdr));
       });
 
   while (true) {
@@ -184,6 +197,11 @@ void run_control(int port,
           });
           event_bus->fire_event(
               immer::box<ResumeStreamEvent>(ResumeStreamEvent{.session_id = client_session->session_id}));
+          // Moonlight starts every connection with HDR off
+          if (client_session->hdr) {
+            immer::box<std::shared_ptr<ENetPeer>> enet_client = {to_shared_ptr(event.peer)};
+            encrypt_and_send(hdr_mode_packet(true), client_session->aes_key, enet_client);
+          }
           break;
         case ENET_EVENT_TYPE_DISCONNECT:
           logs::log(logs::debug, "[ENET] disconnected client: {}:{}", client_ip, client_port);
@@ -265,6 +283,7 @@ void run_control(int port,
   }
 
   stop_ev.unregister();
+  switch_ev.unregister();
 }
 
 } // namespace control

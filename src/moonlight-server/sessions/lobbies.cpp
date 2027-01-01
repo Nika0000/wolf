@@ -56,7 +56,9 @@ void leave_lobby(const std::shared_ptr<events::EventBusType> &ev_bus,
   // Switch audio/video gstreamer stream producers back to the session's own pipeline
   session.producer_id->store(session.session_id);
   ev_bus->fire_event(immer::box<events::SwitchStreamProducerEvents>{
-      events::SwitchStreamProducerEvents{.session_id = session.session_id, .interpipe_src_id = session.session_id}});
+      events::SwitchStreamProducerEvents{.session_id = session.session_id,
+                                         .interpipe_src_id = session.session_id,
+                                         .hdr = session.hdr}});
 
   if (lobby.stop_when_everyone_leaves && lobby.connected_sessions->load()->size() == 0) {
     // Nobody left in the lobby, and it's set to stop when everyone leaves
