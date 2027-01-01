@@ -89,7 +89,7 @@ The following events are originating from the server and will be sent to Moonlig
 Moonlight starts every connection with HDR off. Wolf sends this packet when the client of an HDR session connects,
 and on every switch to another video producer (joining or leaving a lobby), where `on` tells whether the new one is HDR.
 
-.The payload for a HDR mode packet (bytes)
+.The payload for an HDR mode packet (bytes)
 [bytefield,format=svg,align="center"]
 ....
 include::{includedir}/bytefield-shared.edn[]

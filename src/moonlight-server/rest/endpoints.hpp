@@ -473,9 +473,9 @@ void resume(const std::shared_ptr<typename SimpleWeb::Server<SimpleWeb::HTTPS>::
   auto old_session = state::get_session_by_client(state->running_sessions->load(), current_client);
   if (old_session) {
     auto headers = request->parse_query_string();
-    // The producer keeps its colour mode and an 8-bit client can't show a HDR stream
+    // The producer keeps its colour mode and an 8-bit client can't show an HDR stream
     if (old_session->hdr && get_header(headers, "hdrMode") != "1") {
-      logs::log(logs::warning, "[HTTPS] Refusing to resume a HDR session without HDR, ip: {}", client_ip);
+      logs::log(logs::warning, "[HTTPS] Refusing to resume an HDR session without HDR, ip: {}", client_ip);
       XML xml;
       xml.put("root.<xmlattr>.status_code", 400);
       xml.put("root.<xmlattr>.status_message", "This session is in HDR: enable HDR to resume it, or quit it");

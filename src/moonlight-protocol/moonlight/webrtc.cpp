@@ -480,8 +480,8 @@ std::optional<MediaSelection> select_media(std::string_view offer_sdp,
       }
       if (c.codec == VideoCodec::H265) {
         // RFC 7798: without a profile-id the payload is Main
-        bool main = map.fmtp.find("profile-id=") == std::string::npos || has_fmtp_param(map.fmtp, "profile-id=1");
-        if (c.hdr ? !has_fmtp_param(map.fmtp, "profile-id=2") : !main) {
+        bool is_main = map.fmtp.find("profile-id=") == std::string::npos || has_fmtp_param(map.fmtp, "profile-id=1");
+        if (c.hdr ? !has_fmtp_param(map.fmtp, "profile-id=2") : !is_main) {
           continue;
         }
       }

@@ -300,7 +300,7 @@ TEST_CASE("ANNOUNCE follows the bit depth that Moonlight negotiated", "[RTSP]") 
     REQUIRE(pipeline == "10-bit");
   }
 
-  SECTION("8-bit client on a HDR producer is refused") {
+  SECTION("8-bit client on an HDR producer is refused") {
     session.hdr = true;
     REQUIRE(announce(0) == 400);
     REQUIRE(pipeline.empty());

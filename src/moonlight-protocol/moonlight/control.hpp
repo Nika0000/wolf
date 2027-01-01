@@ -354,7 +354,6 @@ struct ControlHdrModePacket {
 #pragma pack(pop)
 static_assert(sizeof(ControlHdrModePacket) == 31);
 
-/** The HDR_MODE bytes, with the HDR10 metadata when enabled */
 inline std::string hdr_mode_packet(bool hdr) {
   auto packet = ControlHdrModePacket{.enable = hdr, .metadata = hdr ? HDR10_METADATA : HdrMetadata{}};
   return {reinterpret_cast<const char *>(&packet), sizeof(packet)};

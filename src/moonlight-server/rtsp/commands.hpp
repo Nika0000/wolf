@@ -179,7 +179,7 @@ announce(const RTSP_PACKET &req, const events::StreamSession &session) {
     return error_msg(400, "BAD REQUEST", req.seq_number);
   }
   if (!ten_bit && session.hdr) {
-    logs::log(logs::warning, "[RTSP] Moonlight asked 8-bit for a HDR session, can the client decode HEVC Main10?");
+    logs::log(logs::warning, "[RTSP] Moonlight asked 8-bit for an HDR session, can the client decode HEVC Main10?");
     return error_msg(400, "BAD REQUEST", req.seq_number);
   }
 

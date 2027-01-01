@@ -154,14 +154,12 @@ std::optional<GstEncoder> get_encoder(std::string_view tech,
   return std::nullopt;
 }
 
-/* The parts of a pipeline that change for an HDR stream */
 struct HdrVideoSettings {
   std::string producer_buffer_caps;
   std::string video_params;
   std::string hevc_encoder;
 };
 
-/* What an HDR producer has to output to feed `encoder`, logs why when that can't be done */
 static std::optional<std::string>
 get_hdr_producer_caps(const GstEncoder &encoder, const std::string &render_node, const std::string &va_postproc) {
   switch (encoder_type(encoder)) {

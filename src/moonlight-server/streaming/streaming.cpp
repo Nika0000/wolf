@@ -89,7 +89,6 @@ std::pair<std::string, std::string> get_color_params(immer::box<events::VideoSes
   return std::make_pair(color_range, color_space);
 }
 
-/** waylanddisplaysrc properties for an HDR10 output, described by the same metadata that Moonlight clients get */
 static std::string hdr_source_props() {
   const auto &hdr = moonlight::control::HDR10_METADATA;
   const auto &[red, green, blue] = hdr.display_primaries;
