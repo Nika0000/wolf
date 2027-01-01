@@ -198,6 +198,7 @@ template <> struct Reflector<events::Lobby> {
     std::string started_by_profile_id;
     bool pin_required;
     bool stop_when_everyone_leaves;
+    bool hdr;
     Reflector<events::Runner>::ReflType runner;
     std::vector<std::string> connected_sessions;
   };
@@ -211,6 +212,7 @@ template <> struct Reflector<events::Lobby> {
             .started_by_profile_id = v.started_by_profile_id,
             .pin_required = v.pin.has_value(),
             .stop_when_everyone_leaves = v.stop_when_everyone_leaves,
+            .hdr = v.hdr,
             .runner = v.runner->serialize(),
             .connected_sessions = connected_sessions |
                                   ranges::views::transform([](const immer::box<std::string> &v) { return *v; }) |

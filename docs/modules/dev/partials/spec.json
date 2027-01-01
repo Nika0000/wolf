@@ -1342,6 +1342,9 @@
           "stop_when_everyone_leaves": {
             "type": "boolean"
           },
+          "hdr": {
+            "type": "boolean"
+          },
           "runner": {
             "anyOf": [
               {
@@ -1366,6 +1369,7 @@
           "started_by_profile_id",
           "pin_required",
           "stop_when_everyone_leaves",
+          "hdr",
           "runner",
           "connected_sessions"
         ]
@@ -2998,6 +3002,16 @@
           },
           "video_producer_buffer_caps": {
             "type": "string"
+          },
+          "hdr": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

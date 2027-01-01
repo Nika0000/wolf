@@ -90,7 +90,8 @@ setup_lobbies_handlers(const immer::box<state::AppState> &app_state,
                           .runner_state_folder = lobby_settings->runner_state_folder,
                           .display_mode = {.width = lobby_settings->video_settings.width,
                                            .height = lobby_settings->video_settings.height,
-                                           .refreshRate = lobby_settings->video_settings.refresh_rate}});
+                                           .refreshRate = lobby_settings->video_settings.refresh_rate},
+                          .hdr = lobby_settings->video_settings.hdr.value_or(false)});
         app_state->lobbies->update(
             [lobby](const immer::vector<events::Lobby> &lobbies) { return lobbies.push_back(*lobby); });
 
@@ -103,7 +104,7 @@ setup_lobbies_handlers(const immer::box<state::AppState> &app_state,
           std::thread([lobby, lobby_settings, ev_bus, on_ready, gst_context = app_state->gst_context]() {
             streaming::start_video_producer(lobby->id,
                                             lobby_settings->video_settings.video_producer_buffer_caps,
-                                            false,
+                                            lobby->hdr,
                                             lobby_settings->video_settings.wayland_render_node,
                                             lobby->display_mode,
                                             gst_context,
@@ -203,6 +204,12 @@ setup_lobbies_handlers(const immer::box<state::AppState> &app_state,
           return;
         }
 
+        if (lobby->hdr && !session->hdr) {
+          logs::log(logs::error, "[LOBBY] Lobby {} is in HDR, session {} is not", lobby->id, session->session_id);
+          join_lobby_event->error_message.get()->set_value("This lobby is in HDR: enable HDR in Moonlight to join it");
+          return;
+        }
+
         // Migrate joypads BEFORE adding the session to connected_sessions, or the relayed unplug races the queued plug
         events::JoypadList joypads = session->joypads->load();
         events::PlugDeviceEvent plug_ev{.session_id = lobby->id};
@@ -252,7 +259,9 @@ setup_lobbies_handlers(const immer::box<state::AppState> &app_state,
         // correct lobby interpipe source from the very first frame.
         session->producer_id->store(lobby->id);
         app_state->event_bus->fire_event(immer::box<events::SwitchStreamProducerEvents>{
-            events::SwitchStreamProducerEvents{.session_id = session->session_id, .interpipe_src_id = lobby->id}});
+            events::SwitchStreamProducerEvents{.session_id = session->session_id,
+                                               .interpipe_src_id = lobby->id,
+                                               .hdr = lobby->hdr}});
 
         // The first to join brings the pipelines, their stream encodes this lobby with the same encoder
         if (app_state->config->clip && !session->app->h264_clip_gst_pipeline.empty() &&

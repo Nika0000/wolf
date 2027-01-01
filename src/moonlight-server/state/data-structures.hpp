@@ -91,6 +91,8 @@ struct Config {
   bool support_av1;
   /* Enabled in the config and the GPU can encode it */
   bool support_hdr;
+  /* Empty when HDR is not available */
+  std::string hdr_producer_buffer_caps;
 
   /* Only set when clips are enabled */
   std::optional<wolf::config::GstClipCfg> clip;

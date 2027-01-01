@@ -655,6 +655,41 @@ TEST_CASE("Lobby relays a device unplug to its runner", "[API]") {
   REQUIRE(relayed_to_lobby == 1);
 }
 
+TEST_CASE("An HDR lobby refuses a session without HDR", "[API]") {
+  auto event_bus = std::make_shared<events::EventBusType>();
+  auto running_sessions = std::make_shared<immer::atom<immer::vector<events::StreamSession>>>();
+  auto config = immer::box<state::Config>(state::load_or_default("config.test.toml", event_bus, running_sessions));
+  auto app_state = immer::box<state::AppState>(state::AppState{
+      .config = config,
+      .pairing_cache = std::make_shared<immer::atom<immer::map<std::string, state::PairCache>>>(),
+      .pairing_atom = std::make_shared<immer::atom<immer::map<std::string, immer::box<events::PairSignal>>>>(),
+      .event_bus = event_bus,
+      .lobbies = std::make_shared<immer::atom<immer::vector<events::Lobby>>>(),
+      .running_sessions = running_sessions});
+
+  events::Lobby lobby{.id = "hdr-lobby",
+                      .name = "test_lobby",
+                      .started_by_profile_id = "test_profile",
+                      .multi_user = true,
+                      .stop_when_everyone_leaves = false,
+                      .hdr = true};
+  app_state->lobbies->update([&](const immer::vector<events::Lobby> &lobbies) { return lobbies.push_back(lobby); });
+
+  const auto app = state::get_moonlight_profile(config).value()->apps->load()->at(0);
+  running_sessions->update([app](const immer::vector<events::StreamSession> &sessions) {
+    return sessions.push_back(
+        events::StreamSession{.app = std::make_shared<events::App>(*app), .session_id = "1234", .client_id = 1234});
+  });
+
+  auto lobbies_handlers = sessions::setup_lobbies_handlers(app_state, api_runtime_dir(), {});
+  auto join = events::JoinLobbyEvent{.lobby_id = "hdr-lobby", .moonlight_session_id = "1234"};
+  event_bus->fire_event(immer::box<events::JoinLobbyEvent>(join));
+
+  REQUIRE_THAT(join.error_message.get()->get_future().get(),
+               Equals("This lobby is in HDR: enable HDR in Moonlight to join it"));
+  REQUIRE(lobby.connected_sessions->load()->empty());
+}
+
 TEST_CASE("Lobbies APIs", "[API]") {
   auto event_bus = std::make_shared<events::EventBusType>();
   auto running_sessions = std::make_shared<immer::atom<immer::vector<events::StreamSession>>>();
@@ -714,6 +749,13 @@ TEST_CASE("Lobbies APIs", "[API]") {
     REQUIRE(lobby_res.success);
     REQUIRE(!lobby_res.lobby_id.empty());
     lobby_id = lobby_res.lobby_id;
+
+    // HDR is off in the test config, so no HDR lobby can be created
+    new_lobby.video_settings.hdr = true;
+    response = req(curl.get(), HTTPMethod::POST, "http://localhost/api/v1/lobbies/create", rfl::json::write(new_lobby));
+    REQUIRE(response);
+    REQUIRE_THAT(rfl::json::read<GenericErrorResponse>(response->second).value().error, Equals("HDR is not available"));
+
     // Test that the lobby is listed in the list of lobbies
     response = req(curl.get(), HTTPMethod::GET, "http://localhost/api/v1/lobbies");
     REQUIRE(response);

@@ -147,6 +147,10 @@ struct Lobby {
    * What the producer of the lobby outputs
    */
   virtual_display::DisplayMode display_mode = {};
+  /**
+   * Colour mode of that producer
+   */
+  bool hdr = false;
 
   /**
    * A list of all currently connected sessions by their session_id
@@ -184,6 +188,8 @@ struct VideoSettings {
   std::string wayland_render_node;
   std::string runner_render_node;
   std::string video_producer_buffer_caps;
+  /** HDR10 producer, a lobby create request then gets the server's video_producer_buffer_caps */
+  std::optional<bool> hdr = std::nullopt;
 };
 
 struct AudioSettings {
