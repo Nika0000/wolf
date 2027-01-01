@@ -68,7 +68,8 @@ static void shutdown_handler(int signum) {
     auto stack_file = backtrace_file_src();
     safe_dump_stacktrace_to(stack_file);
   }
-  exit(signum);
+  // Not exit(): destructors run after a crash can hang, leaving a dead Wolf that's never restarted
+  _exit(signum);
 }
 
 /**
