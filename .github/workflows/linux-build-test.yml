@@ -12,7 +12,7 @@ on:
 
 env:
   # Quoted to be safe against YAML octal coercion of all-digit SHAs
-  GST_WAYLAND_COMMIT: "fda835d"
+  GST_WAYLAND_COMMIT: "c8d1757"
   # Fork revision with the context-query forwarding needed by the Vulkan encode path
   GST_INTERPIPE_REV: 0c454917cb3cf4f2b2f2729f5f72a4dee072c7c9
 
@@ -64,7 +64,7 @@ jobs:
             echo "::error::gstreamer-vulkan-1.0 >= 1.28 (with its full Requires tree) is required to build gst-wayland-display at $GST_WAYLAND_COMMIT"
             exit 1
           }
-          git clone https://github.com/games-on-whales/gst-wayland-display
+          git clone https://github.com/Nika0000/gst-wayland-display
           cd gst-wayland-display
           git checkout ${{ env.GST_WAYLAND_COMMIT }}
           cargo install --locked cargo-c

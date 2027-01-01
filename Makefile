@@ -93,6 +93,8 @@ REGISTRY   ?= ghcr.io/games-on-whales
 IMAGE_TAG  ?= wolf:dev
 GPU_DRIVERS_VERSION ?= 2026.11
 GSTREAMER_VERSION   ?= 1.28.4
+# docker-full compiles the compositor's patch chain itself, which only applies to this version
+LOCAL_GSTREAMER_VERSION ?= 1.28.10
 # scratch prefix for locally built base images
 LOCAL_BASE ?= wolf-dev
 
@@ -140,9 +142,9 @@ docker-full: ## Rebuild the whole chain from scratch: gpu-drivers -> gstreamer -
 	$(ENGINE) build -f docker/gpu-drivers.Dockerfile \
 	  -t $(LOCAL_BASE)/gpu-drivers:$(GPU_DRIVERS_VERSION) docker/
 	$(ENGINE) build -f docker/gstreamer.Dockerfile \
-	  --build-arg GSTREAMER_VERSION=$(GSTREAMER_VERSION) \
+	  --build-arg GSTREAMER_VERSION=$(LOCAL_GSTREAMER_VERSION) \
 	  --build-arg BASE_IMAGE=$(LOCAL_BASE)/gpu-drivers:$(GPU_DRIVERS_VERSION) \
-	  -t $(LOCAL_BASE)/gstreamer:$(GSTREAMER_VERSION) docker/
+	  -t $(LOCAL_BASE)/gstreamer:$(LOCAL_GSTREAMER_VERSION) docker/
 	$(ENGINE) build -f docker/wolf.Dockerfile \
-	  --build-arg BASE_IMAGE=$(LOCAL_BASE)/gstreamer:$(GSTREAMER_VERSION) \
+	  --build-arg BASE_IMAGE=$(LOCAL_BASE)/gstreamer:$(LOCAL_GSTREAMER_VERSION) \
 	  -t $(IMAGE_TAG) .

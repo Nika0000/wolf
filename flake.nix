@@ -1,5 +1,5 @@
 {
-  description = "Wolf dev environment (Nix): patched GStreamer 1.28.4 (gst-wayland-display patch chain), gst-interpipe, gst-wayland-display (Rust) and the C++ toolchain. Mirrors docker/gstreamer.Dockerfile and docker/wolf.Dockerfile; keep the pins below in sync with those files.";
+  description = "Wolf dev environment (Nix): patched GStreamer 1.28.10 (gst-wayland-display patch chain), gst-interpipe, gst-wayland-display (Rust) and the C++ toolchain. Mirrors docker/gstreamer.Dockerfile and docker/wolf.Dockerfile; keep the pins below in sync with those files.";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -10,7 +10,7 @@
     # Single source of truth for the GStreamer patch chain; the rev is pinned
     # like docker/gstreamer.Dockerfile ARG GST_WAYLAND_COMMIT.
     gst-wayland-display-src = {
-      url = "github:games-on-whales/gst-wayland-display/bad0b4db9c7ebb5f1bea71ddae7edd26c7691561";
+      url = "github:Nika0000/gst-wayland-display/c8d17575063b648097fcd6486a430ed84b7aac2a";
       flake = false;
     };
   };
@@ -30,9 +30,9 @@
       forAllSystems = nixpkgs.lib.genAttrs systems;
 
       # ---- pins, mirroring the Dockerfiles --------------------------------
-      gstVersion = "1.28.4"; # docker/gstreamer.Dockerfile ARG GSTREAMER_VERSION
+      gstVersion = "1.28.10"; # docker/gstreamer.Dockerfile ARG GSTREAMER_VERSION
       rustVersion = "1.96.0"; # docker/wolf.Dockerfile ARG RUST_VERSION
-      gstWdRev = "bad0b4d"; # docker/wolf.Dockerfile / gstreamer.Dockerfile GST_WAYLAND_COMMIT
+      gstWdRev = "c8d1757"; # docker/wolf.Dockerfile / gstreamer.Dockerfile GST_WAYLAND_COMMIT
       gstInterpipeRev =
         "0c454917cb3cf4f2b2f2729f5f72a4dee072c7c9"; # docker/gstreamer.Dockerfile ARG GST_INTERPIPE_REV
     in
@@ -71,9 +71,9 @@
 
             gowPatchesList = map (p: "${gowPatches}/${p}") gowPatchSeries;
 
-            # ---- gst-plugins-bad 1.28.4 + GOW patches ---------------------
-            # nixpkgs ships 1.28.9 with vulkan/nvcodec disabled; we rebuild the
-            # pinned 1.28.4 (the version the patch chain targets) with the
+            # ---- gst-plugins-bad 1.28.10 + GOW patches ---------------------
+            # nixpkgs builds it with vulkan/nvcodec disabled; we rebuild the
+            # pinned 1.28.10 (the version the patch chain targets) with the
             # Dockerfile's feature set.
             gst-plugins-bad =
               pkgs.gst_all_1.gst-plugins-bad.overrideAttrs
@@ -81,7 +81,7 @@
                   version = gstVersion;
                   src = pkgs.fetchurl {
                     url = "https://gstreamer.freedesktop.org/src/gst-plugins-bad/gst-plugins-bad-${version}.tar.xz";
-                    hash = "sha256-MytzIPMMYPLVlBRG0DudBeN4HywlYb776IcYvXd/Dkc=";
+                    hash = "sha256-0fl3sxqVXy5AVr925BQK7bZRTdSsbPgnZ3BTtneLN64=";
                   };
                   patches = (old.patches or [ ]) ++ gowPatchesList;
                   mesonFlags =
@@ -347,7 +347,7 @@
                     libdrm
                     pciutils
                     # GStreamer stack: core + base/good/ugly from nixpkgs 1.28.x,
-                    # gst-plugins-bad is OUR patched 1.28.4
+                    # gst-plugins-bad is OUR patched 1.28.10
                     (gst_all_1.gstreamer)
                     (gst_all_1.gst-plugins-base)
                     gst_all_1.gst-plugins-good

@@ -5,7 +5,7 @@ FROM $BASE_IMAGE AS builder
 # building: it adds the vulkanh265enc / vulkanav1enc elements and the multi-session
 # fixes the Vulkan encode path needs.
 ARG GSTREAMER_VERSION=1.28.10
-ARG GST_WAYLAND_COMMIT=bad0b4d
+ARG GST_WAYLAND_COMMIT=c8d1757
 ARG GST_INTERPIPE_REV=0c454917cb3cf4f2b2f2729f5f72a4dee072c7c9
 # Vulkan headers >= 1.4.317 are needed for the vulkan-video encode plugin; with older
 # ones the encoders are silently compiled out (GST_VULKAN_HAVE_VIDEO_EXTENSIONS stays
@@ -46,7 +46,7 @@ RUN <<_GSTREAMER_INSTALL
     git checkout $GSTREAMER_VERSION
     git submodule update --recursive --remote
 
-    git clone https://github.com/games-on-whales/gst-wayland-display.git $SOURCE_PATH/gst-wayland-display
+    git clone https://github.com/Nika0000/gst-wayland-display.git $SOURCE_PATH/gst-wayland-display
     git -C $SOURCE_PATH/gst-wayland-display checkout $GST_WAYLAND_COMMIT
     # Apply the patch chain in the order recorded in patches/series (single source of
     # truth, kept in step with gst-wayland-display's own CI and devcontainer).

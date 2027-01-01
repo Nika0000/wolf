@@ -3,17 +3,17 @@
     "gst-wayland-display-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1797946581,
-        "narHash": "sha256-f/PlE3B6n2dj3HvLKFkEcPhbIZlHLXOkcHn1hiXGmDE=",
-        "owner": "games-on-whales",
+        "lastModified": 1798817554,
+        "narHash": "sha256-n/lIex4uUcvKlNGQqg9BTTKAzme7SqUckRXO9AXCsUE=",
+        "owner": "Nika0000",
         "repo": "gst-wayland-display",
-        "rev": "bad0b4db9c7ebb5f1bea71ddae7edd26c7691561",
+        "rev": "c8d17575063b648097fcd6486a430ed84b7aac2a",
         "type": "github"
       },
       "original": {
-        "owner": "games-on-whales",
+        "owner": "Nika0000",
         "repo": "gst-wayland-display",
-        "rev": "bad0b4db9c7ebb5f1bea71ddae7edd26c7691561",
+        "rev": "c8d17575063b648097fcd6486a430ed84b7aac2a",
         "type": "github"
       }
     },
