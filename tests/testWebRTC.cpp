@@ -236,6 +236,25 @@ TEST_CASE("WebRTC media selection", "[WEBRTC]") {
   SECTION("unavailable preferred codec falls back to an offered one") {
     REQUIRE(select_media(CHROME_OFFER, 0x10000, CodecAvailability{})->video == VideoCodec::H264);
   }
+  SECTION("H265 Main10 is only picked for HDR") {
+    const auto offer = std::regex_replace(CHROME_OFFER,
+                                          std::regex("a=rtpmap:100 H265"),
+                                          "a=rtpmap:102 H265/90000\r\na=fmtp:102 level-id=93;profile-id=2\r\n$&");
+    CodecAvailability hdr{.h264 = true, .h265 = true, .av1 = true, .h265_main10 = true};
+    REQUIRE(select_media(offer, std::nullopt, hdr) == MediaSelection{VideoCodec::H265, 102, 111, true});
+    REQUIRE(select_media(offer, 0x0100, all) == MediaSelection{VideoCodec::H265, 100, 111});
+    REQUIRE(select_media(offer, 0x10000, hdr)->video == VideoCodec::AV1);
+    // No Main10 payload in the offer
+    REQUIRE(select_media(CHROME_OFFER, 0x0100, hdr) == MediaSelection{VideoCodec::H265, 100, 111});
+  }
+  SECTION("H265 without a profile-id is Main") {
+    const auto offer = std::regex_replace(CHROME_OFFER, std::regex(";profile-id=1"), "");
+    REQUIRE(select_media(offer, 0x0100, all) == MediaSelection{VideoCodec::H265, 100, 111});
+  }
+  SECTION("a Main10 payload is not used for an SDR stream") {
+    const auto offer = std::regex_replace(CHROME_OFFER, std::regex("profile-id=1"), "profile-id=2");
+    REQUIRE(select_media(offer, std::nullopt, {.h264 = true, .h265 = true})->video == VideoCodec::H264);
+  }
   SECTION("offers without usable video or Opus are rejected") {
     auto no_h264_mode1 = std::regex_replace(CHROME_OFFER, std::regex("packetization-mode=1"), "packetization-mode=0");
     REQUIRE_FALSE(select_media(no_h264_mode1, std::nullopt, CodecAvailability{}));

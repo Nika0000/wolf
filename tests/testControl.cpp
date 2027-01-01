@@ -13,8 +13,7 @@ static std::string to_string(const ControlEncryptedPacket &packet) {
 }
 
 TEST_CASE("HDR mode packet", "CONTROL") {
-  auto packet = ControlHdrModePacket{.enable = 1, .metadata = HDR10_METADATA};
-  REQUIRE(crypto::str_to_hex({(char *)&packet, sizeof(packet)}) ==
+  REQUIRE(crypto::str_to_hex(hdr_mode_packet(true)) ==
           "0E011B0001488A08393421AA9B9619FC08133D4240E8030100E80390019001");
 }
 

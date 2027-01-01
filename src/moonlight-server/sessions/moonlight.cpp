@@ -45,10 +45,11 @@ immer::box<RTPPingType> wait_for_ping(std::shared_ptr<events::EventBusType> ev_b
 /**
  * The WebRTC video pipeline of `app` for the negotiated codec, empty when the app doesn't provide one
  */
-static const std::string &webrtc_video_pipeline(const events::App &app, moonlight::webrtc::VideoCodec codec) {
-  switch (codec) {
+static const std::string &webrtc_video_pipeline(const events::App &app,
+                                                const moonlight::webrtc::MediaSelection &media) {
+  switch (media.video) {
   case moonlight::webrtc::VideoCodec::H265:
-    return app.hevc_webrtc_gst_pipeline;
+    return media.hdr ? app.hevc_hdr_webrtc_gst_pipeline : app.hevc_webrtc_gst_pipeline;
   case moonlight::webrtc::VideoCodec::AV1:
     return app.av1_webrtc_gst_pipeline;
   case moonlight::webrtc::VideoCodec::H264:
@@ -333,7 +334,7 @@ setup_moonlight_handlers(const immer::box<state::AppState> &app_state,
           if (!sess->peer.get() || !streaming::webrtc::is_available()) {
             return fail("WebRTC streaming is not available");
           }
-          const auto &video_pipeline = webrtc_video_pipeline(*session->app, sess->media.video);
+          const auto &video_pipeline = webrtc_video_pipeline(*session->app, sess->media);
           if (video_pipeline.empty() || session->app->opus_webrtc_gst_pipeline.empty()) {
             return fail("the app has no WebRTC pipeline for the negotiated codec");
           }

@@ -139,11 +139,6 @@ std::shared_ptr<ENetPeer> to_shared_ptr(ENetPeer *peer) {
   });
 }
 
-static std::string hdr_mode_packet(bool hdr) {
-  auto packet = ControlHdrModePacket{.enable = hdr, .metadata = hdr ? HDR10_METADATA : HdrMetadata{}};
-  return {(char *)&packet, sizeof(packet)};
-}
-
 void run_control(int port,
                  const state::SessionsAtoms &running_sessions,
                  const std::shared_ptr<events::EventBusType> &event_bus,

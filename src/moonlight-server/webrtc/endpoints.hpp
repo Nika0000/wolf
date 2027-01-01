@@ -132,7 +132,8 @@ template <class T>
 std::optional<events::StreamSession> start_or_resume_session(const immer::box<state::AppState> &state,
                                                              const state::PairedClient &client,
                                                              const Request<T> &req,
-                                                             const moonlight::webrtc::OfferParams &offer) {
+                                                             const moonlight::webrtc::OfferParams &offer,
+                                                             bool hdr) {
   auto sessions = state->running_sessions->load();
   if (auto existing = state::get_session_by_client(*sessions, client)) {
     if (existing->transport != events::SessionTransport::WEBRTC) {
@@ -161,6 +162,7 @@ std::optional<events::StreamSession> start_or_resume_session(const immer::box<st
                                                   "",
                                                   events::SessionTransport::WEBRTC);
   new_session->ip = req->remote_endpoint().address().to_string();
+  new_session->hdr = hdr && !(*app)->hdr_producer_buffer_caps.empty();
 
   // Listed first: what the event starts reads the list to see whether the session has been stopped
   state->running_sessions->update(
@@ -207,17 +209,26 @@ void post_offer(const Response<T> &resp,
   if (!offer) {
     return reply<T>(resp, req, settings, StatusCode::client_error_bad_request, "Invalid offer attributes");
   }
-  auto media = moonlight::webrtc::select_media(
-      offer_sdp,
-      offer->preferred_codec,
-      {.h264 = true, .h265 = state->config->support_hevc, .av1 = state->config->support_av1});
+  auto media = moonlight::webrtc::select_media(offer_sdp,
+                                               offer->preferred_codec,
+                                               {.h264 = true,
+                                                .h265 = state->config->support_hevc,
+                                                .av1 = state->config->support_av1,
+                                                .h265_main10 = offer->hdr && state->config->support_hdr});
   if (!media) {
     return reply<T>(resp, req, settings, StatusCode::client_error_unprocessable_entity, "No usable codec offered");
   }
 
-  auto session = start_or_resume_session<T>(state, *client, req, *offer);
+  auto session = start_or_resume_session<T>(state, *client, req, *offer, media->hdr);
   if (!session) {
     return reply<T>(resp, req, settings, StatusCode::client_error_not_found, "Unable to start the app");
+  }
+  if (session->hdr && !media->hdr) {
+    return reply<T>(resp,
+                    req,
+                    settings,
+                    StatusCode::client_error_conflict,
+                    "This session is in HDR: resume it with HDR and H265, or quit it");
   }
 
   // Only one stream per client: older ids stop being reachable
