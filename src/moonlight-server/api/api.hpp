@@ -3,6 +3,7 @@
 #include <api/http_server.hpp>
 #include <events/events.hpp>
 #include <events/reflectors.hpp>
+#include <fstream>
 #include <moonlight/control.hpp>
 #include <state/data-structures.hpp>
 #include <streaming/clip.hpp>
@@ -343,8 +344,6 @@ private:
   void endpoint_RunnerStart(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
 
   void endpoint_Clips(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
-  void endpoint_ClipVideo(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
-  void endpoint_ClipThumbnail(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
   void endpoint_RemoveClip(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
 
   void endpoint_UpdateClientSettings(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket);
@@ -359,8 +358,11 @@ private:
   void send_http(std::shared_ptr<UnixSocket> socket,
                  int status_code,
                  const std::vector<std::string_view> &http_headers,
-                 std::string_view body);
-  void send_data(std::shared_ptr<UnixSocket> socket, std::string data);
+                 std::string_view body,
+                 std::function<void()> then = {});
+  /** `then` runs once `data` has been sent, never if that fails */
+  void send_data(std::shared_ptr<UnixSocket> socket, std::string data, std::function<void()> then = {});
+  void send_file(std::shared_ptr<UnixSocket> socket, std::shared_ptr<std::ifstream> file);
   /** Answers with the video, or the thumbnail, of the clip in the `id` query parameter */
   void send_clip_file(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket, bool thumbnail);
 

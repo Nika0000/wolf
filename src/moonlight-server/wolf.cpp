@@ -20,6 +20,7 @@
 #include <rtsp/net.hpp>
 #include <sessions/handlers.hpp>
 #include <state/config.hpp>
+#include <streaming/clip.hpp>
 #include <streaming/streaming.hpp>
 #include <streaming/webrtc.hpp>
 #include <vector>
@@ -189,6 +190,7 @@ void run() {
   auto p_key_file = utils::get_env("WOLF_PRIVATE_KEY_FILE", "key.pem");
   auto p_cert_file = utils::get_env("WOLF_PRIVATE_CERT_FILE", "cert.pem");
   auto local_state = initialize(config_file, p_key_file, p_cert_file);
+  streaming::clip::remove_unfinished_clips(local_state->host->local_base_state_folder);
 
   if (state::allow_unknown_issuer_certs()) {
     logs::log(logs::warning,

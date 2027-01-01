@@ -126,9 +126,8 @@ static bool run_pipeline(
   /* The main loop will be run until someone calls g_main_loop_quit() */
   g_main_loop_run(loop.get());
 
-  /* Out of the main loop, clean up nicely */
-  gst_element_set_state(pipeline.get(), GST_STATE_PAUSED);
-  gst_element_set_state(pipeline.get(), GST_STATE_READY);
+  /* Out of the main loop, clean up nicely.
+   * Straight to NULL: asking for PAUSED first would start a pipeline that's already stopped */
   gst_element_set_state(pipeline.get(), GST_STATE_NULL);
 
   return true;

@@ -40,6 +40,12 @@ struct SavedClip {
   rfl::Description<"Size of the video in bytes", std::uintmax_t> size;
 };
 
+/**
+ * The largest clip size that has the shape of a `width`x`height` stream and is within both the configured size and
+ * the stream's, in the even numbers H.264 needs
+ */
+wolf::config::GstClipCfg fit_to_stream(wolf::config::GstClipCfg cfg, int width, int height);
+
 /** All the saved clips, newest first */
 std::vector<SavedClip> list_clips(const std::filesystem::path &wolf_state_folder);
 
@@ -52,6 +58,9 @@ std::filesystem::path thumbnail_of(std::filesystem::path video);
 /** Removes a video and its thumbnail */
 bool delete_clip(const std::filesystem::path &video);
 
+/** Removes what cut short saves have left behind, only to be called while nothing can be saving */
+void remove_unfinished_clips(const std::filesystem::path &wolf_state_folder);
+
 /**
  * Encodes what the session producer outputs, apart from the stream, until the session stops.
  * Nothing is recorded while the client is disconnected or its app is paused, and the clip is dropped when
@@ -62,7 +71,8 @@ bool delete_clip(const std::filesystem::path &video);
 void start_session_recorder(immer::box<events::StreamSession> session,
                             const wolf::config::GstClipCfg &cfg,
                             const std::filesystem::path &clips_dir,
-                            std::shared_ptr<immer::atom<gst_video_context::gst_context_ptr>> video_context);
+                            std::shared_ptr<immer::atom<gst_video_context::gst_context_ptr>> video_context,
+                            std::shared_ptr<immer::atom<immer::vector<events::StreamSession>>> running_sessions);
 
 /**
  * The single recorder of a lobby, until the lobby stops: any session in it can save the clip.
@@ -74,6 +84,7 @@ void start_lobby_recorder(events::Lobby lobby,
                           const wolf::config::GstClipCfg &cfg,
                           const std::filesystem::path &clips_dir,
                           std::shared_ptr<events::EventBusType> event_bus,
-                          std::shared_ptr<immer::atom<gst_video_context::gst_context_ptr>> video_context);
+                          std::shared_ptr<immer::atom<gst_video_context::gst_context_ptr>> video_context,
+                          std::shared_ptr<immer::atom<immer::vector<events::Lobby>>> lobbies);
 
 } // namespace streaming::clip

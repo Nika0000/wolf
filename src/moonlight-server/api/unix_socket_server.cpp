@@ -5,6 +5,7 @@ namespace wolf::api {
 using namespace wolf::core;
 
 constexpr auto SSE_KEEPALIVE_INTERVAL = std::chrono::seconds(15);
+constexpr std::size_t FILE_CHUNK_SIZE = 64 * 1024;
 
 std::string to_str(boost::asio::streambuf &streambuf, std::size_t start, std::size_t end) {
   return {buffers_begin(streambuf.data()) + start, buffers_begin(streambuf.data()) + start + end};
@@ -394,7 +395,7 @@ UnixSocketServer::UnixSocketServer(boost::asio::io_context &io_context,
           .description = "Returns the MP4 of the clip with the id of the query parameter, percent-encoded ex: "
                          "/api/v1/clips/video?id=profile/Steam/2026-01-31_18-30-00.000",
           .response_description = {{404, {.json_schema = rfl::json::to_schema<GenericErrorResponse>()}}},
-          .handler = [this](auto req, auto socket) { endpoint_ClipVideo(req, socket); },
+          .handler = [this](auto req, auto socket) { send_clip_file(req, socket, false); },
       });
 
   state_->http.add(
@@ -405,7 +406,7 @@ UnixSocketServer::UnixSocketServer(boost::asio::io_context &io_context,
           .description = "Returns a JPEG of the clip with the id of the query parameter, percent-encoded ex: "
                          "/api/v1/clips/thumbnail?id=profile/Steam/2026-01-31_18-30-00.000",
           .response_description = {{404, {.json_schema = rfl::json::to_schema<GenericErrorResponse>()}}},
-          .handler = [this](auto req, auto socket) { endpoint_ClipThumbnail(req, socket); },
+          .handler = [this](auto req, auto socket) { send_clip_file(req, socket, true); },
       });
 
   state_->http.add(HTTPMethod::POST,
@@ -507,21 +508,34 @@ void UnixSocketServer::send_http(std::shared_ptr<UnixSocket> socket, int status_
 void UnixSocketServer::send_http(std::shared_ptr<UnixSocket> socket,
                                  int status_code,
                                  const std::vector<std::string_view> &http_headers,
-                                 std::string_view body) {
+                                 std::string_view body,
+                                 std::function<void()> then) {
   auto http_reply = fmt::format("HTTP/1.0 {} OK\r\n{}\r\n\r\n{}", status_code, fmt::join(http_headers, "\r\n"), body);
-  send_data(socket, std::move(http_reply));
+  send_data(socket, std::move(http_reply), std::move(then));
 }
 
-void UnixSocketServer::send_data(std::shared_ptr<UnixSocket> socket, std::string data) {
+void UnixSocketServer::send_data(std::shared_ptr<UnixSocket> socket, std::string data, std::function<void()> then) {
   const auto buffer = std::make_shared<const std::string>(std::move(data));
-  boost::asio::async_write(socket->socket,
-                           boost::asio::buffer(*buffer),
-                           [this, socket, buffer](const boost::system::error_code &ec, std::size_t /*length*/) {
-                             if (ec) {
-                               logs::log(logs::error, "[API] Error sending data: {}", ec.message());
-                               close(*socket);
-                             }
-                           });
+  boost::asio::async_write(
+      socket->socket,
+      boost::asio::buffer(*buffer),
+      [this, socket, buffer, then = std::move(then)](const boost::system::error_code &ec, std::size_t /*length*/) {
+        if (ec) {
+          logs::log(logs::error, "[API] Error sending data: {}", ec.message());
+          close(*socket);
+        } else if (then) {
+          then();
+        }
+      });
+}
+
+void UnixSocketServer::send_file(std::shared_ptr<UnixSocket> socket, std::shared_ptr<std::ifstream> file) {
+  std::string chunk(FILE_CHUNK_SIZE, '\0');
+  file->read(chunk.data(), chunk.size());
+  chunk.resize(file->gcount());
+  if (!chunk.empty()) {
+    send_data(socket, std::move(chunk), [this, socket, file] { send_file(socket, file); });
+  }
 }
 
 void UnixSocketServer::handle_request(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket) {

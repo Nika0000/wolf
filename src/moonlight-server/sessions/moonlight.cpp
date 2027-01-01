@@ -147,7 +147,8 @@ setup_moonlight_handlers(const immer::box<state::AppState> &app_state,
                         *app_state->config->clip,
                         streaming::clip::clips_folder(app_state->host->local_base_state_folder,
                                                       session->app_local_state_folder),
-                        app_state->gst_context)
+                        app_state->gst_context,
+                        app_state->running_sessions)
                 .detach();
           }
         } else {

@@ -7,6 +7,7 @@
 #include <sessions/handlers.hpp>
 #include <state/config.hpp>
 #include <streaming/clip.hpp>
+#include <streaming/streaming.hpp>
 #include <thread>
 
 namespace events = wolf::core::events;
@@ -57,6 +58,31 @@ TEST_CASE("Clip recording keeps the last seconds", "[CLIP]") {
 
 TEST_CASE("A state folder with a trailing slash still has its own clips folder", "[CLIP]") {
   REQUIRE(streaming::clip::clips_folder("state", "state/profile/game/") == "state/clips/profile/game");
+}
+
+TEST_CASE("A clip is never larger than its stream", "[CLIP]") {
+  const auto size = [](int width, int height) {
+    const auto clip = streaming::clip::fit_to_stream({.width = 1920, .height = 1080}, width, height);
+    return std::pair{clip.width, clip.height};
+  };
+  REQUIRE(size(1280, 720) == std::pair{1280, 720});
+  REQUIRE(size(2560, 1080) == std::pair{1920, 810});
+}
+
+TEST_CASE("A cut short save leaves nothing behind", "[CLIP]") {
+  const std::filesystem::path folder = "clips_leftover_test/clips/profile/game";
+  std::filesystem::create_directories(folder);
+  for (const auto name : {"cut.mp4.part", "cut.jpg", "kept.mp4", "kept.jpg"}) {
+    std::ofstream(folder / name) << name;
+  }
+
+  streaming::clip::remove_unfinished_clips("clips_leftover_test");
+
+  REQUIRE_FALSE(std::filesystem::exists(folder / "cut.mp4.part"));
+  REQUIRE_FALSE(std::filesystem::exists(folder / "cut.jpg"));
+  REQUIRE(std::filesystem::exists(folder / "kept.mp4"));
+  REQUIRE(std::filesystem::exists(folder / "kept.jpg"));
+  std::filesystem::remove_all("clips_leftover_test");
 }
 
 // config.test.toml has placeholder pipelines, this needs the ones Wolf ships
@@ -129,6 +155,20 @@ static GstElement *start_producers(const std::string &producer_id, const std::st
   auto producers = gst_parse_launch(description.c_str(), nullptr);
   gst_element_set_state(producers, GST_STATE_PLAYING);
   return producers;
+}
+
+struct Refusal {
+  GstPadEventFunction forward;
+  std::atomic<bool> pending;
+};
+
+static gboolean refuse_once(GstPad *pad, GstObject *parent, GstEvent *event) {
+  auto &refusal = *static_cast<Refusal *>(pad->eventdata);
+  if (GST_EVENT_TYPE(event) == GST_EVENT_RECONFIGURE && refusal.pending.exchange(false)) {
+    gst_event_unref(event);
+    return FALSE;
+  }
+  return refusal.forward(pad, parent, event);
 }
 
 static void skip_without_clip_elements() {
@@ -210,11 +250,12 @@ public:
             immer::vector<events::StreamSession>{session})});
     handlers = wolf::core::sessions::setup_lobbies_handlers(app_state, ".", {});
 
-    recorder = std::thread([session, cfg, video_context] {
+    recorder = std::thread([session, cfg, video_context, sessions = app_state->running_sessions] {
       streaming::clip::start_session_recorder(immer::box<events::StreamSession>(session),
                                               cfg,
                                               streaming::clip::clips_folder("clips_test", "clips_test/profile/game"),
-                                              video_context);
+                                              video_context,
+                                              sessions);
     });
     // Events fired before the recorder has registered its handlers are lost
     sleep_sec(1);
@@ -253,6 +294,28 @@ public:
     fire(events::SwitchStreamProducerEvents{.session_id = "9002", .interpipe_src_id = id});
   }
 
+  /** The video producer of the session turns down the next renegotiation that a listener asks for */
+  void refuse_next_reconfigure() {
+    auto sink = gst_bin_get_by_name(GST_BIN(producers), "9002_video");
+    auto pad = gst_element_get_static_pad(sink, "sink");
+    auto upstream = gst_pad_get_peer(pad);
+    refusal.forward = GST_PAD_EVENTFUNC(upstream);
+    refusal.pending = true;
+    gst_pad_set_event_function_full(upstream, refuse_once, &refusal, nullptr);
+    gst_object_unref(upstream);
+    gst_object_unref(pad);
+    gst_object_unref(sink);
+  }
+
+  /** How many sources the video producer of the session pushes to */
+  guint listeners() {
+    auto sink = gst_bin_get_by_name(GST_BIN(producers), "9002_video");
+    guint count = 0;
+    g_object_get(sink, "num-listeners", &count, nullptr);
+    gst_object_unref(sink);
+    return count;
+  }
+
   /** The id of the saved clip, empty when there's none. Requires that exactly one recorder answers */
   std::string answer() {
     auto saved = std::make_shared<immer::atom<immer::vector<std::string>>>();
@@ -283,6 +346,7 @@ private:
   GstElement *producers;
   GstElement *lobby_producers;
   std::shared_ptr<immer::atom<std::string>> producer_id;
+  Refusal refusal{};
   immer::vector<immer::box<events::EventBusHandlers>> handlers;
   std::thread recorder;
 };
@@ -380,4 +444,136 @@ TEST_CASE("A lobby has a single clip recorder", "[CLIP][GSTPlugin]") {
 
   // A client can quit before the lobby handlers take it out of one, the recorder has to stop from there
   wolf.switch_to("clip_lobby");
+}
+
+TEST_CASE("A recorder that's stuck in GStreamer doesn't hold up the event bus", "[CLIP][GSTPlugin]") {
+  skip_without_clip_elements();
+  TestWolf wolf(30, false);
+  wolf.switch_to("clip_lobby"); // the recorder releases its pipeline
+  sleep_sec(1);
+
+  // Takes no buffer while paused: the producer stays inside the lock that interpipe needs to add a listener
+  auto blocker = gst_parse_launch(
+      "interpipesrc name=src listen-to=9002_video is-live=true block=true max-bytes=1 ! fakesink",
+      nullptr);
+  gst_element_set_state(blocker, GST_STATE_PAUSED);
+  sleep_sec(1);
+
+  // The recorder starts again, and hangs
+  auto restarted = std::async(std::launch::async, [&] { wolf.switch_to("9002"); });
+  sleep_sec(1);
+  auto stopped = std::async(std::launch::async, [&] {
+    wolf.fire(events::StopStreamEvent{.session_id = "9002"}); // the client quits
+    wolf.fire(events::StopStreamEvent{.session_id = "9002"}); // then its runner exits
+  });
+  const auto timeout = std::chrono::seconds(5);
+  const bool returned = restarted.wait_for(timeout) == std::future_status::ready &&
+                        stopped.wait_for(timeout) == std::future_status::ready;
+
+  // Lets the recorder go, or the test would hang instead of failing
+  auto src = gst_bin_get_by_name(GST_BIN(blocker), "src");
+  g_object_set(src, "block", FALSE, nullptr);
+  gst_object_unref(src);
+  gst_element_set_state(blocker, GST_STATE_PLAYING);
+  restarted.get();
+  stopped.get();
+  sleep_sec(1);
+  gst_element_set_state(blocker, GST_STATE_NULL);
+  gst_object_unref(blocker);
+
+  REQUIRE(returned);
+}
+
+static GstBusSyncReply count_starts(GstBus *, GstMessage *message, gpointer starts) {
+  if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_STATE_CHANGED && GST_IS_PIPELINE(GST_MESSAGE_SRC(message))) {
+    GstState old_state, new_state;
+    gst_message_parse_state_changed(message, &old_state, &new_state, nullptr);
+    if (old_state == GST_STATE_READY && new_state == GST_STATE_PAUSED) {
+      (*static_cast<int *>(starts))++;
+    }
+  }
+  return GST_BUS_PASS;
+}
+
+static gboolean stop_and_end(gpointer pipeline) {
+  gst_element_set_state(static_cast<GstElement *>(pipeline), GST_STATE_READY);
+  streaming::end_pipeline(static_cast<GstElement *>(pipeline));
+  return G_SOURCE_REMOVE;
+}
+
+TEST_CASE("A stopped pipeline isn't started again on its way out", "[CLIP][GSTPlugin]") {
+  gst_init(nullptr, nullptr);
+  int starts = 0;
+
+  streaming::run_pipeline("fakesrc ! fakesink async=false", [&](auto pipeline) {
+    auto bus = gst_element_get_bus(pipeline.get());
+    gst_bus_set_sync_handler(bus, count_starts, &starts, nullptr);
+    gst_object_unref(bus);
+
+    auto stop = g_idle_source_new();
+    g_source_set_callback(stop, stop_and_end, pipeline.get(), nullptr);
+    g_source_attach(stop, g_main_context_get_thread_default());
+    g_source_unref(stop);
+    return immer::array<immer::box<events::EventBusHandlers>>{};
+  });
+
+  REQUIRE(starts == 1);
+}
+
+TEST_CASE("A recorder started after its session has stopped ends by itself", "[CLIP][GSTPlugin]") {
+  skip_without_clip_elements();
+  events::StreamSession session{};
+  session.session_id = "9002";
+  session.display_mode = {.width = 640, .height = 480, .refreshRate = 60};
+  session.event_bus = std::make_shared<events::EventBusType>();
+  session.app = std::make_shared<events::App>(app_with_clips(session.event_bus));
+
+  auto recorder = std::async(std::launch::async, [&] {
+    streaming::clip::start_session_recorder(immer::box<events::StreamSession>(session),
+                                            {.enabled = true},
+                                            "clips_test",
+                                            std::make_shared<immer::atom<gst_video_context::gst_context_ptr>>(),
+                                            std::make_shared<immer::atom<immer::vector<events::StreamSession>>>());
+  });
+  const bool returned = recorder.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+  // Lets the recorder go, or the test would hang instead of failing
+  session.event_bus->fire_event(immer::box<events::StopStreamEvent>(events::StopStreamEvent{.session_id = "9002"}));
+  recorder.get();
+
+  REQUIRE(returned);
+}
+
+TEST_CASE("A recorder records again after its session has left a lobby", "[CLIP][GSTPlugin]") {
+  skip_without_clip_elements();
+  TestWolf wolf(2, false);
+  sleep_sec(1);
+  wolf.switch_to("clip_lobby");
+  sleep_sec(1);
+
+  wolf.refuse_next_reconfigure();
+  wolf.switch_to("9002");
+  sleep_sec(3);
+
+  REQUIRE_FALSE(wolf.answer().empty());
+}
+
+TEST_CASE("The next session records after one that quit while its clip was being saved", "[CLIP][GSTPlugin]") {
+  skip_without_clip_elements();
+  {
+    TestWolf wolf(2, true);
+    sleep_sec(2);
+    wolf.refuse_next_reconfigure();
+    // The session quits while the clip is still being written
+    wolf.fire(events::SaveClipEvent{.session_id = "9002"});
+    wolf.fire(events::StopStreamEvent{.session_id = "9002"});
+    sleep_sec(2);
+    REQUIRE(wolf.listeners() == 0);
+  }
+
+  // The same client gets the same session id, its recorder reuses the names of the last one
+  TestWolf next(2, true);
+  sleep_sec(2);
+  const auto clip = next.save();
+  REQUIRE(clip.info.tracks == 2);
+  REQUIRE(clip.info.duration >= seconds(2));
 }

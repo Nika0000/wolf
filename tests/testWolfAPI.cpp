@@ -91,8 +91,9 @@ req(CURL *handle,
   } else {
     long response_code;
     curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &response_code);
-    // Avoid printing binary output if the target is "/api/v1/utils/get-icon"
-    if (target.find("/api/v1/utils/get-icon") == std::string::npos) {
+    // Avoid printing binary output
+    if (target.find("/api/v1/utils/get-icon") == std::string::npos &&
+        target.find("/api/v1/clips/video") == std::string::npos) {
       logs::log(logs::trace, "[CURL] Received {} - {}", response_code, read_buf);
     }
     return {{response_code, read_buf}};
@@ -496,6 +497,25 @@ TEST_CASE("Sessions APIs", "[API]") {
   lobby.connected_sessions->update(
       [&](const auto &connected) { return connected.push_back(immer::box<std::string>{session_id}); });
   app_state->lobbies->update([&](const auto &lobbies) { return lobbies.push_back(lobby); });
+
+  // In a lobby the clip is the one of the lobby, once that one is recording
+  auto save_clip = [&] {
+    return req(curl.get(),
+               HTTPMethod::POST,
+               "http://localhost/api/v1/sessions/clip",
+               rfl::json::write(StreamSessionSaveClipRequest{.session_id = session_id}));
+  };
+  clipped_session.clear();
+  response = save_clip();
+  REQUIRE(response);
+  REQUIRE_THAT(response->second, ContainsSubstring("No clip is recorded"));
+  REQUIRE(clipped_session.empty());
+  lobby.clip_recorder_started->store(true);
+  response = save_clip();
+  REQUIRE(response);
+  REQUIRE_THAT(response->second, Equals("{\"success\":true}"));
+  REQUIRE(clipped_session == session_id);
+
   auto lobbies_handlers = wolf::core::sessions::setup_lobbies_handlers(app_state, runtime_dir, {});
 
   auto runner_handlers = wolf::core::sessions::setup_runner_handlers(app_state);
@@ -816,7 +836,11 @@ TEST_CASE("Clips APIs", "[API]") {
   const auto video = root / "profile/My Game/2026-01-31_18-30-00.000.mp4";
   std::filesystem::remove_all("api_clips_test");
   std::filesystem::create_directories(video.parent_path());
-  std::ofstream(video, std::ios::binary) << "video";
+  std::string content(200 * 1024, '\0'); // sent in more than one write
+  for (std::size_t i = 0; i < content.size(); i++) {
+    content[i] = static_cast<char>(i % 251);
+  }
+  std::ofstream(video, std::ios::binary) << content;
   std::ofstream(streaming::clip::thumbnail_of(video), std::ios::binary) << "thumbnail";
   std::ofstream(video.parent_path() / "2026-01-31_18-31-00.000.mp4.part") << "partial";
   std::ofstream("api_clips_test/secret.mp4") << "secret";
@@ -852,11 +876,11 @@ TEST_CASE("Clips APIs", "[API]") {
   REQUIRE(clip.app_state_folder == "profile");
   REQUIRE(clip.app == "My Game");
   REQUIRE(clip.created_at.value() > 0);
-  REQUIRE(clip.size.value() == 5);
+  REQUIRE(clip.size.value() == content.size());
 
   response = get("/video" + query);
   REQUIRE(response);
-  REQUIRE(response->second == "video");
+  REQUIRE((response->second == content)); // not printed when it differs
   response = get("/thumbnail" + query);
   REQUIRE(response);
   REQUIRE(response->second == "thumbnail");

@@ -608,8 +608,10 @@ void UnixSocketServer::endpoint_StreamSessionSaveClip(const HTTPRequest &req, st
   if (!session) {
     logs::log(logs::warning, "[API] Invalid session_id: {}", session_id);
     send_http(socket, 500, rfl::json::write(GenericErrorResponse{.error = "Invalid session_id"}));
-  } else if (session->app->h264_clip_gst_pipeline.empty() ||
-             (!session->app->start_virtual_compositor && *session->producer_id->load() == session->session_id)) {
+  } else if (auto lobby = state::get_lobby_by_connected_session(state_->app_state->lobbies->load(), session_id);
+             // In a lobby it's the recorder of the lobby that answers, whichever app brought it
+             lobby ? !lobby->clip_recorder_started->load()
+                   : session->app->h264_clip_gst_pipeline.empty() || !session->app->start_virtual_compositor) {
     logs::log(logs::warning, "[API] No clip is recorded for session: {}", session_id);
     send_http(socket, 500, rfl::json::write(GenericErrorResponse{.error = "No clip is recorded for this session"}));
   } else {
@@ -635,28 +637,24 @@ void UnixSocketServer::send_clip_file(const HTTPRequest &req, std::shared_ptr<Un
     return;
   }
 
-  std::optional<std::string> content;
+  std::filesystem::path path;
   if (auto video = streaming::clip::find_clip(state_->app_state->host->local_base_state_folder, id->second)) {
-    content = utils::get_file_content(thumbnail ? streaming::clip::thumbnail_of(*video) : *video);
+    path = thumbnail ? streaming::clip::thumbnail_of(*video) : *video;
   }
-  if (!content) {
+  const auto file = std::make_shared<std::ifstream>(path, std::ios::binary);
+  std::error_code ec;
+  const auto size = std::filesystem::file_size(path, ec);
+  if (!*file || ec) {
     logs::log(logs::warning, "[API] No clip file for id: {}", id->second);
     send_http(socket, 404, rfl::json::write(GenericErrorResponse{.error = "Clip not found"}));
     return;
   }
-  send_http(socket,
-            200,
-            {"Content-Length: " + std::to_string(content->size()),
-             thumbnail ? "Content-Type: image/jpeg" : "Content-Type: video/mp4"},
-            *content);
-}
-
-void UnixSocketServer::endpoint_ClipVideo(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket) {
-  send_clip_file(req, socket, false);
-}
-
-void UnixSocketServer::endpoint_ClipThumbnail(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket) {
-  send_clip_file(req, socket, true);
+  send_http(
+      socket,
+      200,
+      {"Content-Length: " + std::to_string(size), thumbnail ? "Content-Type: image/jpeg" : "Content-Type: video/mp4"},
+      "",
+      [this, socket, file] { send_file(socket, file); });
 }
 
 void UnixSocketServer::endpoint_RemoveClip(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket) {

@@ -162,9 +162,10 @@ std::optional<events::StreamSession> start_or_resume_session(const immer::box<st
                                                   events::SessionTransport::WEBRTC);
   new_session->ip = req->remote_endpoint().address().to_string();
 
-  state->event_bus->fire_event(immer::box<events::StreamSession>(*new_session));
+  // Listed first: what the event starts reads the list to see whether the session has been stopped
   state->running_sessions->update(
       [new_session](const immer::vector<events::StreamSession> &ses_v) { return ses_v.push_back(*new_session); });
+  state->event_bus->fire_event(immer::box<events::StreamSession>(*new_session));
   return *new_session;
 }
 

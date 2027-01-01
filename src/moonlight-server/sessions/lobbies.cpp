@@ -262,7 +262,8 @@ setup_lobbies_handlers(const immer::box<state::AppState> &app_state,
                       streaming::clip::clips_folder(state_folder,
                                                     std::filesystem::path(state_folder) / lobby->runner_state_folder),
                       app_state->event_bus,
-                      app_state->gst_context)
+                      app_state->gst_context,
+                      app_state->lobbies)
               .detach();
         }
         join_lobby_event->error_message.get()->set_value("");
