@@ -21,9 +21,13 @@ Other apps are rendered in SDR.
 * In Moonlight: HDR enabled, a decoder for HEVC Main10 and, to see the difference, an HDR display.
 * In a browser: a client that asks for HDR and a browser that offers H265 Main10, see xref:webrtc.adoc[].
 
-The game has to support HDR too. Wolf starts the apps of HDR sessions and lobbies with `DXVK_HDR=1` and
-`GAMESCOPE_MODE="-b --hdr-enabled"`, unless the app config sets them.
-Only the Steam image passes that flag on to gamescope, games running under gamescope in other images stay SDR.
+The game has to support HDR too. Wolf starts the apps of HDR sessions and lobbies with `DXVK_HDR=1`, and the
+Steam image also with `GAMESCOPE_MODE="-b --hdr-enabled"`, unless the app config sets them.
+
+The default Steam app runs Sway, which doesn't read `GAMESCOPE_MODE`: to get HDR games replace `RUN_SWAY=true`
+with `RUN_GAMESCOPE=true` in its `env`.
+Games in other images stay SDR. Don't set that `GAMESCOPE_MODE` there, their scripts pass it to gamescope as a single
+argument and gamescope doesn't start.
 
 HDR has its own pipelines in the config: `encoder_pipeline_hdr` of the HEVC encoders and `video_params_hdr` of
 `gstreamer.video.defaults.vulkan` and `gstreamer.video.defaults.va`, which must not set a `colorimetry`.

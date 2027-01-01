@@ -1083,6 +1083,7 @@ TEST_CASE("SSE APIs", "[API]") {
 }
 
 struct EnvRunner : events::Runner {
+  std::string image = "ghcr.io/games-on-whales/steam:edge";
   std::vector<std::string> app_env;
   immer::map<std::string, std::string> received;
 
@@ -1098,7 +1099,7 @@ struct EnvRunner : events::Runner {
   }
 
   events::RunnerTypes serialize() const override {
-    return wolf::config::AppDocker{.name = "app", .image = "image", .env = app_env};
+    return wolf::config::AppDocker{.name = "app", .image = image, .env = app_env};
   }
 };
 
@@ -1132,6 +1133,12 @@ TEST_CASE("HDR runners get the HDR variables unless the app sets them", "[API]")
   REQUIRE(runner->received.at("GAMESCOPE_MODE") == "-b --hdr-enabled");
 
   runner->app_env = {"GAMESCOPE_MODE=-f"};
+  start(true);
+  REQUIRE(runner->received.at("DXVK_HDR") == "1");
+  REQUIRE(runner->received.find("GAMESCOPE_MODE") == nullptr);
+
+  runner->app_env = {};
+  runner->image = "ghcr.io/games-on-whales/lutris:edge";
   start(true);
   REQUIRE(runner->received.at("DXVK_HDR") == "1");
   REQUIRE(runner->received.find("GAMESCOPE_MODE") == nullptr);

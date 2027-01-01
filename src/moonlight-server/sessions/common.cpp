@@ -36,6 +36,17 @@ static bool app_sets_env(const events::Runner &runner, std::string_view name) {
   });
 }
 
+/** Only Steam's image splits GAMESCOPE_MODE into flags, gamescope exits on the quoted value in the others */
+static bool is_steam_image(const events::Runner &runner) {
+  auto config = runner.serialize();
+  if (!rfl::holds_alternative<wolf::config::AppDocker>(config.variant())) {
+    return false;
+  }
+  const auto &image = rfl::get<wolf::config::AppDocker>(config.variant()).image;
+  auto repository = std::string_view(image).substr(image.rfind('/') + 1);
+  return repository.substr(0, repository.find_first_of(":@")) == "steam";
+}
+
 void start_runner(std::shared_ptr<events::Runner> runner,
                   std::shared_ptr<events::devices_atom_queue> plugged_devices_queue,
                   immer::box<RunnerArgs> args) {
@@ -67,11 +78,12 @@ void start_runner(std::shared_ptr<events::Runner> runner,
   full_env.set("GAMESCOPE_REFRESH", std::to_string(args->video_settings.refresh_rate));
   full_env.set("WOLF_VIDEO_BUFFER_CAPS", args->video_settings.video_producer_buffer_caps);
   if (args->video_settings.hdr.value_or(false)) {
-    // Games only offer HDR with these. Of the app images only Steam's passes GAMESCOPE_MODE on as gamescope flags
-    for (const auto &[name, value] : {std::pair{"DXVK_HDR", "1"}, std::pair{"GAMESCOPE_MODE", "-b --hdr-enabled"}}) {
-      if (!app_sets_env(*runner, name)) {
-        full_env.set(name, value);
-      }
+    // Games only offer HDR with these
+    if (!app_sets_env(*runner, "DXVK_HDR")) {
+      full_env.set("DXVK_HDR", "1");
+    }
+    if (is_steam_image(*runner) && !app_sets_env(*runner, "GAMESCOPE_MODE")) {
+      full_env.set("GAMESCOPE_MODE", "-b --hdr-enabled");
     }
   }
 
