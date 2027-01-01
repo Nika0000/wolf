@@ -1081,3 +1081,58 @@ TEST_CASE("SSE APIs", "[API]") {
   REQUIRE_THAT(event->event, Equals("wolf::core::events::IDRRequestEvent"));
   REQUIRE_THAT(event->data, Equals("{\"session_id\":\"42\"}"));
 }
+
+struct EnvRunner : events::Runner {
+  std::vector<std::string> app_env;
+  immer::map<std::string, std::string> received;
+
+  void run(std::string_view,
+           std::string_view,
+           std::string_view,
+           std::shared_ptr<events::devices_atom_queue>,
+           const immer::array<std::string> &,
+           const immer::array<std::pair<std::string, std::string>> &,
+           const immer::map<std::string, std::string> &env_variables,
+           std::string_view) override {
+    received = env_variables;
+  }
+
+  events::RunnerTypes serialize() const override {
+    return wolf::config::AppDocker{.name = "app", .image = "image", .env = app_env};
+  }
+};
+
+TEST_CASE("HDR runners get the HDR variables unless the app sets them", "[API]") {
+  auto runner = std::make_shared<EnvRunner>();
+  const std::string id = "session";
+  const std::string folder = "/tmp";
+  const std::optional<wolf::core::sessions::AudioServer> audio_server;
+  auto start = [&](bool hdr) {
+    wolf::core::sessions::start_runner(runner,
+                                       std::make_shared<events::devices_atom_queue>(),
+                                       immer::box<wolf::core::sessions::RunnerArgs>{wolf::core::sessions::RunnerArgs{
+                                           .session_id = id,
+                                           .video_settings = {.hdr = hdr},
+                                           .wayland_display = nullptr,
+                                           .audio_server = audio_server,
+                                           .audio_sink = nullptr,
+                                           .host = immer::box<state::Host>{},
+                                           .app_local_state_folder = folder,
+                                           .app_host_state_folder = folder,
+                                           .xdg_runtime_dir = folder,
+                                           .client_settings = immer::box<wolf::config::ClientSettings>{}}});
+  };
+
+  start(false);
+  REQUIRE(runner->received.find("DXVK_HDR") == nullptr);
+  REQUIRE(runner->received.find("GAMESCOPE_MODE") == nullptr);
+
+  start(true);
+  REQUIRE(runner->received.at("DXVK_HDR") == "1");
+  REQUIRE(runner->received.at("GAMESCOPE_MODE") == "-b --hdr-enabled");
+
+  runner->app_env = {"GAMESCOPE_MODE=-f"};
+  start(true);
+  REQUIRE(runner->received.at("DXVK_HDR") == "1");
+  REQUIRE(runner->received.find("GAMESCOPE_MODE") == nullptr);
+}

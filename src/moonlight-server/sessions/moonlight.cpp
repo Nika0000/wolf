@@ -145,14 +145,20 @@ setup_moonlight_handlers(const immer::box<state::AppState> &app_state,
 
           // Apps added through the API don't get clip pipelines until the config is loaded again
           if (app_state->config->clip && !session->app->h264_clip_gst_pipeline.empty()) {
-            std::thread(streaming::clip::start_session_recorder,
-                        session,
-                        *app_state->config->clip,
-                        streaming::clip::clips_folder(app_state->host->local_base_state_folder,
-                                                      session->app_local_state_folder),
-                        app_state->gst_context,
-                        app_state->running_sessions)
-                .detach();
+            if (session->hdr) {
+              logs::log(logs::info,
+                        "[STREAM_SESSION] Session {} records no clips, they don't support HDR",
+                        session->session_id);
+            } else {
+              std::thread(streaming::clip::start_session_recorder,
+                          session,
+                          *app_state->config->clip,
+                          streaming::clip::clips_folder(app_state->host->local_base_state_folder,
+                                                        session->app_local_state_folder),
+                          app_state->gst_context,
+                          app_state->running_sessions)
+                  .detach();
+            }
           }
         } else {
           // Create virtual devices
@@ -256,6 +262,7 @@ setup_moonlight_handlers(const immer::box<state::AppState> &app_state,
                           .wayland_render_node = run_session->stream_session->app->render_node,
                           .runner_render_node = run_session->stream_session->app->render_node,
                           .video_producer_buffer_caps = run_session->stream_session->app->video_producer_buffer_caps,
+                          .hdr = run_session->stream_session->hdr,
                       },
                   .wayland_display = run_session->stream_session->wayland_display->load(),
                   .audio_server = audio_server,

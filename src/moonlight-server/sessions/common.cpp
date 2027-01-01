@@ -24,6 +24,18 @@ setup_runner_handlers(const immer::box<state::AppState> &app_state) {
   return handlers.persistent();
 }
 
+/** Whether the app's own config sets `name`, the variables that Wolf passes to a runner would override it */
+static bool app_sets_env(const events::Runner &runner, std::string_view name) {
+  auto config = runner.serialize();
+  if (!rfl::holds_alternative<wolf::config::AppDocker>(config.variant())) {
+    return false;
+  }
+  const auto &env = rfl::get<wolf::config::AppDocker>(config.variant()).env;
+  return std::any_of(env.begin(), env.end(), [prefix = fmt::format("{}=", name)](const std::string &entry) {
+    return entry.starts_with(prefix);
+  });
+}
+
 void start_runner(std::shared_ptr<events::Runner> runner,
                   std::shared_ptr<events::devices_atom_queue> plugged_devices_queue,
                   immer::box<RunnerArgs> args) {
@@ -54,6 +66,14 @@ void start_runner(std::shared_ptr<events::Runner> runner,
   full_env.set("GAMESCOPE_HEIGHT", std::to_string(args->video_settings.height));
   full_env.set("GAMESCOPE_REFRESH", std::to_string(args->video_settings.refresh_rate));
   full_env.set("WOLF_VIDEO_BUFFER_CAPS", args->video_settings.video_producer_buffer_caps);
+  if (args->video_settings.hdr.value_or(false)) {
+    // Games only offer HDR with these. Of the app images only Steam's passes GAMESCOPE_MODE on as gamescope flags
+    for (const auto &[name, value] : {std::pair{"DXVK_HDR", "1"}, std::pair{"GAMESCOPE_MODE", "-b --hdr-enabled"}}) {
+      if (!app_sets_env(*runner, name)) {
+        full_env.set(name, value);
+      }
+    }
+  }
 
   if (auto w_display = args->wayland_display.get()) {
     auto socket_name = virtual_display::get_wayland_socket_name(*w_display);
