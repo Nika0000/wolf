@@ -354,13 +354,18 @@ parse_apps(const std::vector<BaseApp> &apps,
         // A per app video_params or hevc_encoder is written for 8-bit frames
         auto support_hdr = hdr_settings && app.start_virtual_compositor.value_or(true) &&
                            !(app.video && (app.video->video_params || app.video->hevc_encoder));
+        // Moonlight picks Main10 from the server's codec mask, so any app can be asked for a 10-bit stream
         auto hdr_pipeline = [&](const std::string &sink) -> std::string {
-          return support_hdr ? fmt::format("{} !\n{} !\n{} !\n{}",
-                                           app_video_settings.source.value_or(default_video_settings.source.value()),
-                                           hdr_settings->video_params,
-                                           hdr_settings->hevc_encoder,
-                                           sink)
-                             : "";
+          if (!hdr_settings) {
+            return "";
+          }
+          auto params = bridge_needed ? fmt::format("{} !\n{}", vulkan_software_bridge, hdr_settings->video_params)
+                                      : hdr_settings->video_params;
+          return fmt::format("{} !\n{} !\n{} !\n{}",
+                             app_video_settings.source.value_or(default_video_settings.source.value()),
+                             params,
+                             hdr_settings->hevc_encoder,
+                             sink);
         };
         auto hevc_hdr_gst_pipeline =
             hdr_pipeline(app_video_settings.sink.value_or(default_video_settings.sink.value()));

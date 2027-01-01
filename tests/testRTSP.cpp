@@ -268,6 +268,51 @@ state::SessionsAtoms test_init_state() {
       immer::vector<events::StreamSession>{session});
 }
 
+TEST_CASE("ANNOUNCE follows the bit depth that Moonlight negotiated", "[RTSP]") {
+  auto session = test_init_state()->load()->at(0);
+  session.app->hevc_gst_pipeline = "8-bit";
+  session.app->hevc_hdr_gst_pipeline = "10-bit";
+  std::string pipeline;
+  auto handler = session.event_bus->register_handler<immer::box<events::VideoSession>>(
+      [&pipeline](const immer::box<events::VideoSession> &video) { pipeline = video->gst_pipeline; });
+  auto announce = [&session](int dynamic_range_mode) {
+    auto request = rtsp::parse(fmt::format("ANNOUNCE streamid=control/13/0 RTSP/1.0\n"
+                                           "CSeq: 1\n\n"
+                                           "a=x-nv-video[0].clientViewportWd:1920 \n"
+                                           "a=x-nv-video[0].clientViewportHt:1080 \n"
+                                           "a=x-nv-video[0].maxFPS:60 \n"
+                                           "a=x-nv-vqos[0].bitStreamFormat:1 \n"
+                                           "a=x-nv-video[0].dynamicRangeMode:{} \n",
+                                           dynamic_range_mode));
+    return rtsp::commands::announce(request.value(), session).response.status_code;
+  };
+
+  SECTION("SDR producer") {
+    REQUIRE(announce(0) == 200);
+    REQUIRE(pipeline == "8-bit");
+    REQUIRE(announce(1) == 200);
+    REQUIRE(pipeline == "10-bit");
+  }
+
+  SECTION("HDR producer") {
+    session.hdr = true;
+    REQUIRE(announce(1) == 200);
+    REQUIRE(pipeline == "10-bit");
+  }
+
+  SECTION("8-bit client on a HDR producer is refused") {
+    session.hdr = true;
+    REQUIRE(announce(0) == 400);
+    REQUIRE(pipeline.empty());
+  }
+
+  SECTION("10-bit client without a 10-bit pipeline is refused") {
+    session.app->hevc_hdr_gst_pipeline = "";
+    REQUIRE(announce(1) == 400);
+    REQUIRE(pipeline.empty());
+  }
+}
+
 TEST_CASE("Commands (Payload matching)", "[RTSP]") {
   constexpr int port = 8080;
   boost::asio::io_context ioc;

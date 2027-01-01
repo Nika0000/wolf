@@ -329,6 +329,7 @@ TEST_CASE("Mocked serverinfo", "[MoonlightProtocol]") {
                              displayModes,
                              false,
                              true,
+                             false,
                              false);
 
     REQUIRE(xml_to_str(result) ==
@@ -354,6 +355,24 @@ TEST_CASE("Mocked serverinfo", "[MoonlightProtocol]") {
     REQUIRE(result.get<bool>("root.PairStatus") == false);
   }
 
+  SECTION("server_info advertises HEVC Main10 when HDR is available") {
+    auto result = serverinfo(false,
+                             0,
+                             0,
+                             1,
+                             cfg.uuid,
+                             cfg.hostname,
+                             "AA:BB:CC:DD",
+                             "192.168.1.1",
+                             displayModes,
+                             true,
+                             true,
+                             false,
+                             true);
+    REQUIRE(result.get<int>("root.ServerCodecModeSupport") ==
+            (VIDEO_FORMAT_H264 | VIDEO_FORMAT_H265 | VIDEO_FORMAT_H265_MAIN10));
+  }
+
   SECTION("server_info conforms with the expected AV1 response") {
     auto result = serverinfo(true,
                              0,
@@ -366,7 +385,8 @@ TEST_CASE("Mocked serverinfo", "[MoonlightProtocol]") {
                              displayModes,
                              true,
                              false,
-                             true);
+                             true,
+                             false);
 
     REQUIRE(xml_to_str(result) ==
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"

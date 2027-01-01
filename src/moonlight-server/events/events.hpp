@@ -96,7 +96,8 @@ struct App {
   std::string h264_clip_gst_pipeline = "";
   std::string opus_clip_gst_pipeline = "";
 
-  /* Empty unless the app can stream HDR: what its producer outputs then and the HEVC Main10 pipelines */
+  /* Empty unless available: the producer caps of apps that can render HDR, and the HEVC Main10 pipelines that every
+   * app needs, since Moonlight asks for 10-bit whatever the app */
   std::string hdr_producer_buffer_caps = "";
   std::string hevc_hdr_gst_pipeline = "";
   std::string hevc_hdr_webrtc_gst_pipeline = "";
@@ -623,6 +624,9 @@ struct StreamSession {
   std::shared_ptr<immer::atom<std::string>> producer_id = std::make_shared<immer::atom<std::string>>("");
 
   SessionTransport transport = SessionTransport::MOONLIGHT;
+
+  /** Colour mode of the session's own video producer, fixed when it starts */
+  bool hdr = false;
 };
 
 } // namespace wolf::core::events

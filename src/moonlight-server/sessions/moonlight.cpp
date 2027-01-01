@@ -129,16 +129,17 @@ setup_moonlight_handlers(const immer::box<state::AppState> &app_state,
 
           // Start Gstreamer producer pipeline
           std::thread([session, on_ready, gst_context = app_state->gst_context]() {
-            streaming::start_video_producer(session->session_id,
-                                            session->app->video_producer_buffer_caps,
-                                            false,
-                                            session->app->render_node,
-                                            {.width = session->display_mode.width,
-                                             .height = session->display_mode.height,
-                                             .refreshRate = session->display_mode.refreshRate},
-                                            gst_context,
-                                            on_ready,
-                                            session->event_bus);
+            streaming::start_video_producer(
+                session->session_id,
+                session->hdr ? session->app->hdr_producer_buffer_caps : session->app->video_producer_buffer_caps,
+                session->hdr,
+                session->app->render_node,
+                {.width = session->display_mode.width,
+                 .height = session->display_mode.height,
+                 .refreshRate = session->display_mode.refreshRate},
+                gst_context,
+                on_ready,
+                session->event_bus);
           }).detach();
 
           // Apps added through the API don't get clip pipelines until the config is loaded again
