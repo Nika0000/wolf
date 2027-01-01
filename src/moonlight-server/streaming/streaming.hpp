@@ -52,6 +52,7 @@ inline void end_pipeline(GstElement *pipeline) {
 
 void start_video_producer(const std::string &session_id,
                           const std::string &buffer_format,
+                          bool hdr,
                           const std::string &render_node,
                           const wolf::core::virtual_display::DisplayMode &display_mode,
                           std::shared_ptr<immer::atom<gst_video_context::gst_context_ptr>> video_context,
@@ -152,6 +153,12 @@ inline void init() {
    */
   gst_init(nullptr, nullptr);
   logs::log(logs::info, "Gstreamer version: {}", get_gst_version());
+
+  // The vulkan plugin creates a Vulkan instance when it loads. Left to the first session, that overlaps the
+  // compositor's first EGL initialisation and segfaults in the NVIDIA driver
+  if (auto vulkan = gst_plugin_load_by_name("vulkan")) {
+    gst_object_unref(vulkan);
+  }
 
   gst_element_register(nullptr, "rtpmoonlightpay_video", GST_RANK_PRIMARY, gst_TYPE_rtp_moonlight_pay_video);
   gst_element_register(nullptr, "rtpmoonlightpay_audio", GST_RANK_PRIMARY, gst_TYPE_rtp_moonlight_pay_audio);

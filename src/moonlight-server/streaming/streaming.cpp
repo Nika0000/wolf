@@ -89,8 +89,30 @@ std::pair<std::string, std::string> get_color_params(immer::box<events::VideoSes
   return std::make_pair(color_range, color_space);
 }
 
+/** waylanddisplaysrc properties for an HDR10 output, described by the same metadata that Moonlight clients get */
+static std::string hdr_source_props() {
+  const auto &hdr = moonlight::control::HDR10_METADATA;
+  const auto &[red, green, blue] = hdr.display_primaries;
+  // stable-color-transport keeps the stream PQ when a game switches between SDR and HDR
+  return fmt::format(" hdr=true dynamic-hdr=true stable-color-transport=true"
+                     " mastering-display-info={}:{}:{}:{}:{}:{}:{}:{}:{}:{} content-light-level={}:{}",
+                     red.x,
+                     red.y,
+                     green.x,
+                     green.y,
+                     blue.x,
+                     blue.y,
+                     hdr.white_point.x,
+                     hdr.white_point.y,
+                     hdr.max_display_luminance * 10000, // in 1/10000th of a nit, like the minimum
+                     hdr.min_display_luminance,
+                     hdr.max_content_light_level,
+                     hdr.max_frame_average_light_level);
+}
+
 void start_video_producer(const std::string &session_id,
                           const std::string &buffer_format,
+                          bool hdr,
                           const std::string &render_node,
                           const wolf::core::virtual_display::DisplayMode &display_mode,
                           std::shared_ptr<immer::atom<gst_video_context::gst_context_ptr>> video_context,
@@ -100,11 +122,13 @@ void start_video_producer(const std::string &session_id,
   // vulkan=true, after which it offers NV12 (and P010) as memory:VulkanImage on the
   // render node's GstVulkanDevice, shared with the encoders through the gst context.
   auto vulkan_src_prop = buffer_format.find("VulkanImage") != std::string::npos ? " vulkan=true" : "";
-  auto pipeline = fmt::format("waylanddisplaysrc name=wolf_wayland_source render_node={render_node}{vulkan_src_prop} ! "
+  auto pipeline = fmt::format("waylanddisplaysrc name=wolf_wayland_source render_node={render_node}"
+                              "{vulkan_src_prop}{hdr_props} ! "
                               "{buffer_format}, width={width}, height={height}, framerate={fps}/1 ! \n"    //
                               "interpipesink sync=true async=false name={session_id}_video max-buffers=1", //
                               fmt::arg("buffer_format", buffer_format),
                               fmt::arg("vulkan_src_prop", vulkan_src_prop),
+                              fmt::arg("hdr_props", hdr ? hdr_source_props() : ""),
                               fmt::arg("render_node", render_node),
                               fmt::arg("session_id", session_id),
                               fmt::arg("width", display_mode.width),

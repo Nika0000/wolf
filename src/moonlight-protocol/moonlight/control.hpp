@@ -304,6 +304,32 @@ struct CONTROLLER_BATTERY_PACKET : INPUT_PKT {
 
 } // namespace pkts
 
+struct Chromaticity {
+  std::uint16_t x; // Normalized to 50000
+  std::uint16_t y;
+};
+
+/** moonlight-common-c's SS_HDR_METADATA */
+struct HdrMetadata {
+  Chromaticity display_primaries[3]; // RGB order
+  Chromaticity white_point;
+  std::uint16_t max_display_luminance; // nits
+  std::uint16_t min_display_luminance; // 1/10000th of a nit
+  std::uint16_t max_content_light_level;
+  std::uint16_t max_frame_average_light_level;
+  std::uint16_t max_full_frame_luminance;
+};
+static_assert(sizeof(HdrMetadata) == 26);
+
+/** HDR10: BT.2020 primaries, D65 white point, 1000 nit mastering display */
+static constexpr HdrMetadata HDR10_METADATA = {.display_primaries = {{35400, 14600}, {8500, 39850}, {6550, 2300}},
+                                               .white_point = {15635, 16450},
+                                               .max_display_luminance = 1000,
+                                               .min_display_luminance = 1,
+                                               .max_content_light_level = 1000,
+                                               .max_frame_average_light_level = 400,
+                                               .max_full_frame_luminance = 400};
+
 static constexpr int GCM_TAG_SIZE = 16;
 static constexpr int MAX_PAYLOAD_SIZE = 128;
 static constexpr std::uint32_t TERMINATE_REASON_GRACEFULL = boost::endian::native_to_big(0x80030023);

@@ -131,6 +131,7 @@ setup_moonlight_handlers(const immer::box<state::AppState> &app_state,
           std::thread([session, on_ready, gst_context = app_state->gst_context]() {
             streaming::start_video_producer(session->session_id,
                                             session->app->video_producer_buffer_caps,
+                                            false,
                                             session->app->render_node,
                                             {.width = session->display_mode.width,
                                              .height = session->display_mode.height,
