@@ -121,7 +121,7 @@ Moonlight client disconnect. A later `POST` resumes it. Moonlight and browser cl
 == Limitations
 
 * No adaptive bitrate: the encoder bitrate is the one requested at `POST` time.
-* No HDR/colorspace extension.
+* HDR needs a browser that offers H265 Main10, see xref:user:hdr.adoc[]. No colorspace extension.
 * Stereo audio only.
 * No WebSocket/WebCodecs fallback transport.
 * Cookie authentication compatible with moonlight-web-stream's client is not implemented, use bearer tokens.

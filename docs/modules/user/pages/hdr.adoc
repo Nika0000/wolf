@@ -1,0 +1,45 @@
+= HDR
+
+Wolf can stream HDR10 (HEVC Main10, BT.2020 and PQ) to Moonlight and to browsers.
+It's disabled by default, enable it with:
+
+[source,toml]
+....
+[gstreamer.video]
+hdr = true
+....
+
+Restart Wolf; the log says either that HDR is available or why it isn't.
+
+== Requirements
+
+* A GPU that can encode HEVC Main10: AMD, Intel or NVIDIA with Vulkan video, or AMD and Intel with VA-API.
+NVIDIA needs Vulkan video.
+* The zero copy pipeline (`WOLF_USE_ZERO_COPY` must not be `FALSE`).
+* An app that runs in Wolf's virtual compositor and doesn't override `video_params` or `hevc_encoder` in its config.
+Other apps are rendered in SDR.
+* In Moonlight: HDR enabled, a decoder for HEVC Main10 and, to see the difference, an HDR display.
+* In a browser: a client that asks for HDR and a browser that offers H265 Main10, see xref:webrtc.adoc[].
+
+The game has to support HDR too. Wolf starts the apps of HDR sessions and lobbies with `DXVK_HDR=1` and
+`GAMESCOPE_MODE="-b --hdr-enabled"`, unless the app config sets them.
+Only the Steam image passes that flag on to gamescope, games running under gamescope in other images stay SDR.
+
+HDR has its own pipelines in the config: `encoder_pipeline_hdr` of the HEVC encoders and `video_params_hdr` of
+`gstreamer.video.defaults.vulkan` and `gstreamer.video.defaults.va`, which must not set a `colorimetry`.
+
+== Sessions and lobbies
+
+Whether a session is HDR is decided when it starts. To resume it the client needs HDR enabled, otherwise quit it first.
+
+A lobby is HDR only when it's created with `"hdr": true` in the `video_settings` of `POST /api/v1/lobbies/create`.
+Wolf UI doesn't set it yet.
+Clients with HDR enabled can join SDR lobbies, clients without it can't join HDR ones.
+
+== Limitations
+
+* Only HEVC: there's no AV1 Main10.
+* No clips of HDR sessions and lobbies.
+* The HDR10 metadata is a fixed 1000 nit profile, it doesn't follow the game.
+* An app added with `/api/v1/apps/add` refuses clients with HDR enabled until Wolf is restarted.
+* Gamescope can stay in HDR after a game exits.

@@ -439,6 +439,8 @@ In order to automatically pick up the right encoder at runtime based on the user
 
 You can read more about gstreamer and custom pipelines in the xref:gstreamer.adoc[] page.
 
+HDR10 streaming is disabled by default, enable it with `hdr = true` under `[gstreamer.video]`, see xref:hdr.adoc[].
+
 === Clips
 
 Wolf can keep the latest gameplay of each session and lobby in memory, ready to be saved as an MP4.

@@ -122,7 +122,7 @@ Booleans are exactly `0` or `1`; any other value (for example `true`) is a parse
 |`x-moonlight-hdr`
 |no
 |`0`
-|`0`/`1`.
+|`0`/`1`, see <<_hdr,HDR>>.
 
 |`x-moonlight-local-audio-play-mode`
 |no
@@ -219,7 +219,7 @@ and video.
 
 |HDR
 |Upstream registers the colour-space header extension but does not send it; Wolf matches that. HDR is signalled
-by the `HdrMode` control packet.
+by the `HdrMode` control packet, see <<_hdr,HDR>>.
 
 |Client latency hints
 |Browser sets `jitterBufferTarget = 0` and `playoutDelayHint = 0` on receivers.
@@ -353,8 +353,18 @@ Conversions Wolf must apply:
 `09 01 | 04 00 | 80 03 00 23`; short code `2`: `09 01 | 02 00 | 00 02`. Verified.
 |===
 
-HDR is only signalled by `HdrMode` (no colour-space extension): Wolf sends it once, when its control channel
-opens, if the offer asked for HDR.
+[#_hdr]
+=== HDR
+
+A 10-bit stream is only negotiated when the offer has `x-moonlight-hdr: 1`, lists H265 `profile-id=2` and the server
+can encode HDR. Otherwise Wolf picks an 8-bit codec, for H265 never the Main10 payload.
+
+A session started with a 10-bit stream, of an app that can render HDR, is an HDR session: resuming it without one
+replies `409`.
+A 10-bit stream of an SDR producer stays BT.709.
+
+HDR is only signalled by `HdrMode` (no colour-space extension), with the same bytes and metadata as for Moonlight:
+Wolf sends it when its control channel opens on an HDR session, and on every switch to another video producer.
 
 == `WebState` (`0x7001`)
 
@@ -471,5 +481,5 @@ SHA-256 hashes in `PairedClient::web_token_hash`.
 
 == Known limitations
 
-No adaptive bitrate (REMB/TWCC to encoder bitrate needs a new event), no HDR/colorspace extension, stereo audio
+No adaptive bitrate (REMB/TWCC to encoder bitrate needs a new event), no colorspace extension, stereo audio
 only, no WebSocket/WebCodecs fallback, no cookie authentication, no rate limit on pairing requests.

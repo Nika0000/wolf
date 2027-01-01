@@ -6,6 +6,7 @@
 ** xref:user:environment-considerations.adoc[]
 ** xref:user:gstreamer.adoc[]
 ** xref:user:webrtc.adoc[]
+** xref:user:hdr.adoc[]
 
 ** xref:apps:index.adoc[]
 *** xref:apps:steam.adoc[]
