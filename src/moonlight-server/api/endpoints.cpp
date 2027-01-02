@@ -27,6 +27,10 @@ static void after_containers_exit(const immer::box<state::AppState> &app_state,
   }).detach();
 }
 
+static bool is_vulkan_memory(std::string_view caps) {
+  return caps.find("memory:VulkanImage") != std::string_view::npos;
+}
+
 /* The API only describes the Moonlight pipelines, the browser, clip and HDR ones of `app` are the server's */
 static void add_server_pipelines(events::App &app, const state::Config &config) {
   auto moonlight_profile = state::get_moonlight_profile(config);
@@ -900,6 +904,13 @@ void UnixSocketServer::endpoint_LobbyCreate(const wolf::api::HTTPRequest &req, s
       video_settings.video_producer_buffer_caps = config->hdr_producer_buffer_caps;
     } else if (!video_settings.video_producer_buffer_caps) {
       video_settings.video_producer_buffer_caps = config->producer_buffer_caps;
+    } else if (is_vulkan_memory(config->producer_buffer_caps) &&
+               !is_vulkan_memory(*video_settings.video_producer_buffer_caps)) {
+      // vulkanscale takes no other memory, the lobby would only fail once someone joins it
+      auto error = "video_producer_buffer_caps must be in Vulkan memory on this server, or left empty";
+      logs::log(logs::warning, "[API] {}", error);
+      send_http(socket, 500, rfl::json::write(GenericErrorResponse{.error = error}));
+      return;
     }
     auto lobby_id = state::gen_uuid();
     auto create_lobby_ev = events::CreateLobbyEvent{

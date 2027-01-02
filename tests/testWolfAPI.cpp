@@ -800,9 +800,10 @@ TEST_CASE("An HDR lobby refuses a session without HDR and records no clips", "[A
 TEST_CASE("A lobby gets the server's producer caps unless it brings its own", "[API]") {
   auto event_bus = std::make_shared<events::EventBusType>();
   auto running_sessions = std::make_shared<immer::atom<immer::vector<events::StreamSession>>>();
-  auto config = immer::box<state::Config>(state::load_or_default("config.test.toml", event_bus, running_sessions));
+  auto config = state::load_or_default("config.test.toml", event_bus, running_sessions);
+  config.producer_buffer_caps = "video/x-raw(memory:VulkanImage),format=NV12";
   auto app_state = immer::box<state::AppState>(state::AppState{
-      .config = config,
+      .config = {config},
       .pairing_cache = std::make_shared<immer::atom<immer::map<std::string, state::PairCache>>>(),
       .pairing_atom = std::make_shared<immer::atom<immer::map<std::string, immer::box<events::PairSignal>>>>(),
       .event_bus = event_bus,
@@ -836,7 +837,19 @@ TEST_CASE("A lobby gets the server's producer caps unless it brings its own", "[
                       R"("runner":{"type":"process","run_cmd":"true"}})");
   REQUIRE(response);
   REQUIRE_THAT(response->second, ContainsSubstring("\"success\":true"));
-  REQUIRE(caps == state::get_moonlight_profile(config).value()->apps->load()->front()->video_producer_buffer_caps);
+  REQUIRE(caps == config.producer_buffer_caps);
+
+  response = req(curl.get(),
+                 HTTPMethod::POST,
+                 "http://localhost/api/v1/lobbies/create",
+                 R"({"name":"lobby","multi_user":true,"stop_when_everyone_leaves":false,)"
+                 R"("video_settings":{"width":1920,"height":1080,"refresh_rate":60,)"
+                 R"("wayland_render_node":"software","runner_render_node":"software",)"
+                 R"("video_producer_buffer_caps":"video/x-raw"},)"
+                 R"("audio_settings":{"channel_count":2},"runner_state_folder":"lobby",)"
+                 R"("runner":{"type":"process","run_cmd":"true"}})");
+  REQUIRE(response);
+  REQUIRE_THAT(response->second, ContainsSubstring("must be in Vulkan memory"));
 }
 
 TEST_CASE("Lobbies APIs", "[API]") {
