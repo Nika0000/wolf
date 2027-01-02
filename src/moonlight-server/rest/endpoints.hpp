@@ -77,7 +77,9 @@ void serverinfo(const std::shared_ptr<typename SimpleWeb::Server<T>::Response> &
                                    host->display_modes,
                                    is_https,
                                    cfg->support_hevc,
-                                   cfg->support_av1);
+                                   cfg->support_av1,
+                                   cfg->support_hdr,
+                                   cfg->support_av1_hdr);
 
   send_xml<T>(response, SimpleWeb::StatusCode::success_ok, xml);
 }
@@ -412,6 +414,8 @@ auto create_run_session(const SimpleWeb::CaseInsensitiveMultimap &headers,
                                             get_header(headers, "rikeyid").value());
 
   base_session->ip = client_ip;
+  // Moonlight sends hdrMode=1 when it has picked a 10-bit format
+  base_session->hdr = get_header(headers, "hdrMode") == "1" && !run_app.hdr_producer_buffer_caps.empty();
   return std::move(base_session);
 }
 
@@ -469,8 +473,19 @@ void resume(const std::shared_ptr<typename SimpleWeb::Server<SimpleWeb::HTTPS>::
   auto client_ip = get_client_ip<SimpleWeb::HTTPS>(request);
   auto old_session = state::get_session_by_client(state->running_sessions->load(), current_client);
   if (old_session) {
-    auto new_session =
-        create_run_session(request->parse_query_string(), client_ip, current_client, state, *old_session->app);
+    auto headers = request->parse_query_string();
+    // The producer keeps its colour mode and an 8-bit client can't show an HDR stream
+    if (old_session->hdr && get_header(headers, "hdrMode") != "1") {
+      logs::log(logs::warning, "[HTTPS] Refusing to resume an HDR session without HDR, ip: {}", client_ip);
+      XML xml;
+      xml.put("root.<xmlattr>.status_code", 400);
+      xml.put("root.<xmlattr>.status_message", "This session is in HDR: enable HDR to resume it, or quit it");
+      send_xml<SimpleWeb::HTTPS>(response, SimpleWeb::StatusCode::success_ok, xml);
+      return;
+    }
+
+    auto new_session = create_run_session(headers, client_ip, current_client, state, *old_session->app);
+    new_session->hdr = old_session->hdr;
     // The stream producers and the runner are bound to the session_id, so a resumed session has to keep it
     new_session->session_id = old_session->session_id;
     new_session->producer_id = std::move(old_session->producer_id);

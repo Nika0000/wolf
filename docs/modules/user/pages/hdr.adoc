@@ -1,0 +1,68 @@
+= HDR
+
+Wolf can stream HDR10 (HEVC Main10 or 10-bit AV1, BT.2020 and PQ) to Moonlight and to browsers.
+It's disabled by default, enable it with:
+
+[source,toml]
+....
+[gstreamer.video]
+hdr = true
+....
+
+Restart Wolf; the log says either that HDR is available or why it isn't.
+
+== Requirements
+
+* A GPU that can encode HEVC Main10: AMD, Intel or NVIDIA with Vulkan video, or AMD and Intel with VA-API.
+NVIDIA needs Vulkan video.
+* For AV1 on top of HEVC: the Vulkan or VA-API encoders and a GPU that can encode AV1 in 10 bit. The log says when HDR clients
+have to use HEVC.
+* The zero copy pipeline (`WOLF_USE_ZERO_COPY` must not be `FALSE`).
+* An app that runs in Wolf's virtual compositor and doesn't override `video_params` or `hevc_encoder` in its config.
+Other apps are rendered in SDR.
+* In Moonlight: HDR enabled, a decoder for HEVC Main10 or 10-bit AV1 and, to see the difference, an HDR display.
+* In a browser: a client that asks for HDR and a browser that offers H265 Main10 or AV1, see xref:webrtc.adoc[].
+`RTCRtpReceiver.getCapabilities('video')` lists what it offers: H265 Main10 is the entry with `profile-id=2`.
+
+The game has to support HDR too. Wolf starts the apps of HDR sessions and lobbies with `DXVK_HDR=1` and
+`WOLF_HDR=1`, and the Steam image also with `GAMESCOPE_MODE="-b --hdr-enabled"`, unless the app config sets them.
+`WOLF_HDR` is there for runner images to enable HDR in their own compositor.
+
+The default Steam app runs Sway, which doesn't read `GAMESCOPE_MODE`: to get HDR games replace `RUN_SWAY=true`
+with `RUN_GAMESCOPE=true` in its `env`.
+Games in other images stay SDR. Don't set that `GAMESCOPE_MODE` there, their scripts pass it to gamescope as a single
+argument and gamescope doesn't start.
+
+HDR has its own pipelines in the config: `encoder_pipeline_hdr` of the HEVC and AV1 encoders and `video_params_hdr` of
+`gstreamer.video.defaults.vulkan` and `gstreamer.video.defaults.va`, which must not set a `colorimetry`.
+A config that was created without them gets the default ones for the encoders that you haven't changed the
+`check_elements` of.
+
+The virtual display and the HDR10 metadata sent to clients describe a 1000 nit screen, change it to match yours with:
+
+[source,toml]
+....
+[gstreamer.video]
+hdr_max_luminance = 600
+....
+
+== Sessions and lobbies
+
+Whether a session is HDR is decided when it starts. To resume it the client needs HDR enabled, otherwise quit it first.
+A session made with `POST /api/v1/sessions/create` or `/add` is HDR only with `"hdr": true`.
+
+A lobby is HDR only when it's created with `"hdr": true` in the `video_settings` of `POST /api/v1/lobbies/create`.
+Wolf UI doesn't set it yet.
+Clients with HDR enabled can join SDR lobbies, clients without it can't join HDR ones.
+
+== Clips
+
+xref:configuration.adoc#_clips[Clips] of HDR sessions and lobbies are HDR too: HEVC Main10 in MP4, whichever codec the
+stream uses, and `h264_encoder` doesn't apply to them. Their player needs HEVC support.
+The thumbnail is tone mapped to SDR, it's only made on GPUs that can decode HEVC.
+
+== Limitations
+
+* HDR needs HEVC Main10, AV1 is never the only 10-bit codec.
+* The HDR10 metadata doesn't follow the game.
+* Gamescope can stay in HDR after a game exits.

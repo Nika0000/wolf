@@ -444,9 +444,9 @@ static std::vector<RtpMap> parse_rtpmaps(std::string_view sdp) {
   return maps;
 }
 
-static bool has_packetization_mode_1(std::string fmtp) {
+static bool has_fmtp_param(std::string fmtp, const std::string &param) {
   fmtp.erase(std::remove(fmtp.begin(), fmtp.end(), ' '), fmtp.end());
-  return (";" + fmtp + ";").find(";packetization-mode=1;") != std::string::npos;
+  return (";" + fmtp + ";").find(";" + param + ";") != std::string::npos;
 }
 
 std::optional<MediaSelection> select_media(std::string_view offer_sdp,
@@ -459,10 +459,13 @@ std::optional<MediaSelection> select_media(std::string_view offer_sdp,
     const char *name;
     bool available;
     std::uint32_t mask;
+    bool hdr;
   };
-  const Candidate candidates[] = {{VideoCodec::AV1, "AV1", available.av1, 0x10000 | 0x20000},
-                                  {VideoCodec::H265, "H265", available.h265, 0x0100 | 0x0200},
-                                  {VideoCodec::H264, "H264", available.h264, 0x0001}};
+  // Main10 goes first
+  const Candidate candidates[] = {{VideoCodec::H265, "H265", available.h265_main10, 0x0100 | 0x0200, true},
+                                  {VideoCodec::AV1, "AV1", available.av1, 0x10000 | 0x20000, available.av1_10bit},
+                                  {VideoCodec::H265, "H265", available.h265, 0x0100 | 0x0200, false},
+                                  {VideoCodec::H264, "H264", available.h264, 0x0001, false}};
 
   auto find_pt = [&](const Candidate &c) -> std::optional<std::uint8_t> {
     if (!c.available) {
@@ -472,8 +475,15 @@ std::optional<MediaSelection> select_media(std::string_view offer_sdp,
       if (map.media != "video" || map.name != c.name) {
         continue;
       }
-      if (c.codec == VideoCodec::H264 && !has_packetization_mode_1(map.fmtp)) {
+      if (c.codec == VideoCodec::H264 && !has_fmtp_param(map.fmtp, "packetization-mode=1")) {
         continue;
+      }
+      if (c.codec == VideoCodec::H265) {
+        // RFC 7798: without a profile-id the payload is Main
+        bool is_main = map.fmtp.find("profile-id=") == std::string::npos || has_fmtp_param(map.fmtp, "profile-id=1");
+        if (c.hdr ? !has_fmtp_param(map.fmtp, "profile-id=2") : !is_main) {
+          continue;
+        }
       }
       return map.pt;
     }
@@ -490,7 +500,7 @@ std::optional<MediaSelection> select_media(std::string_view offer_sdp,
         continue;
       }
       if (auto pt = find_pt(c)) {
-        result = MediaSelection{c.codec, *pt, 0};
+        result = MediaSelection{c.codec, *pt, 0, c.hdr};
         break;
       }
     }

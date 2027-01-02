@@ -89,17 +89,45 @@ std::pair<std::string, std::string> get_color_params(immer::box<events::VideoSes
   return std::make_pair(color_range, color_space);
 }
 
+static std::string hdr_source_props(const moonlight::control::HdrMetadata &hdr) {
+  const auto &[red, green, blue] = hdr.display_primaries;
+  // stable-color-transport keeps the stream PQ when a game switches between SDR and HDR
+  return fmt::format(" hdr=true dynamic-hdr=true stable-color-transport=true"
+                     " mastering-display-info={}:{}:{}:{}:{}:{}:{}:{}:{}:{} content-light-level={}:{}",
+                     red.x,
+                     red.y,
+                     green.x,
+                     green.y,
+                     blue.x,
+                     blue.y,
+                     hdr.white_point.x,
+                     hdr.white_point.y,
+                     hdr.max_display_luminance * 10000, // in 1/10000th of a nit, like the minimum
+                     hdr.min_display_luminance,
+                     hdr.max_content_light_level,
+                     hdr.max_frame_average_light_level);
+}
+
 void start_video_producer(const std::string &session_id,
                           const std::string &buffer_format,
+                          bool hdr,
+                          const moonlight::control::HdrMetadata &hdr_metadata,
                           const std::string &render_node,
                           const wolf::core::virtual_display::DisplayMode &display_mode,
                           std::shared_ptr<immer::atom<gst_video_context::gst_context_ptr>> video_context,
                           std::shared_ptr<boost::promise<WaylandDisplayReady>> on_ready,
                           std::shared_ptr<events::EventBusType> event_bus) {
-  auto pipeline = fmt::format("waylanddisplaysrc name=wolf_wayland_source render_node={render_node} ! "
+  // Vulkan images come from the source's own converter: it has to be opted in with
+  // vulkan=true, after which it offers NV12 (and P010) as memory:VulkanImage on the
+  // render node's GstVulkanDevice, shared with the encoders through the gst context.
+  auto vulkan_src_prop = buffer_format.find("VulkanImage") != std::string::npos ? " vulkan=true" : "";
+  auto pipeline = fmt::format("waylanddisplaysrc name=wolf_wayland_source render_node={render_node}"
+                              "{vulkan_src_prop}{hdr_props} ! "
                               "{buffer_format}, width={width}, height={height}, framerate={fps}/1 ! \n"    //
                               "interpipesink sync=true async=false name={session_id}_video max-buffers=1", //
                               fmt::arg("buffer_format", buffer_format),
+                              fmt::arg("vulkan_src_prop", vulkan_src_prop),
+                              fmt::arg("hdr_props", hdr ? hdr_source_props(hdr_metadata) : ""),
                               fmt::arg("render_node", render_node),
                               fmt::arg("session_id", session_id),
                               fmt::arg("width", display_mode.width),
@@ -435,11 +463,7 @@ void start_streaming_video(immer::box<events::VideoSession> video_session,
         [sess_id = video_session->session_id, pipeline](const immer::box<events::IDRRequestEvent> &ctrl_ev) {
           if (ctrl_ev->session_id == sess_id) {
             logs::log(logs::debug, "[GSTREAMER] Forcing IDR");
-            // Force IDR event, see: https://github.com/centricular/gstwebrtc-demos/issues/186
-            // https://gstreamer.freedesktop.org/documentation/additional/design/keyframe-force.html?gi-language=c
-            wolf::core::gstreamer::send_message(
-                pipeline.get(),
-                gst_structure_new("GstForceKeyUnit", "all-headers", G_TYPE_BOOLEAN, TRUE, NULL));
+            force_idr(pipeline.get());
           }
         });
 
@@ -479,6 +503,7 @@ void start_streaming_video(immer::box<events::VideoSession> video_session,
               auto video_interpipe = fmt::format("{}_video", switch_ev->interpipe_src_id);
               g_object_set(src, "listen-to", video_interpipe.c_str(), nullptr);
               gst_object_unref(src);
+              force_idr(pipeline.get());
             } else {
               logs::log(logs::error, "[GSTREAMER] Failed to get video interpipesrc for {}", sess_id);
             }

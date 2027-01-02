@@ -160,6 +160,7 @@ template <> struct Reflector<events::StreamSession> {
     std::optional<bool> paused;
     std::optional<bool> start_virtual_compositor;
     std::optional<bool> start_audio_server;
+    std::optional<bool> hdr;
 
     std::optional<std::string> session_id;
     std::optional<std::string> app_state_folder;
@@ -181,6 +182,7 @@ template <> struct Reflector<events::StreamSession> {
             .paused = v.paused->load(),
             .start_virtual_compositor = v.app->start_virtual_compositor,
             .start_audio_server = v.app->start_audio_server,
+            .hdr = v.hdr,
             .session_id = v.session_id,
             .app_state_folder = v.app_local_state_folder,
             .app_id = v.app->base.id,
@@ -198,6 +200,7 @@ template <> struct Reflector<events::Lobby> {
     std::string started_by_profile_id;
     bool pin_required;
     bool stop_when_everyone_leaves;
+    bool hdr;
     Reflector<events::Runner>::ReflType runner;
     std::vector<std::string> connected_sessions;
   };
@@ -211,6 +214,7 @@ template <> struct Reflector<events::Lobby> {
             .started_by_profile_id = v.started_by_profile_id,
             .pin_required = v.pin.has_value(),
             .stop_when_everyone_leaves = v.stop_when_everyone_leaves,
+            .hdr = v.hdr,
             .runner = v.runner->serialize(),
             .connected_sessions = connected_sessions |
                                   ranges::views::transform([](const immer::box<std::string> &v) { return *v; }) |

@@ -45,12 +45,13 @@ immer::box<RTPPingType> wait_for_ping(std::shared_ptr<events::EventBusType> ev_b
 /**
  * The WebRTC video pipeline of `app` for the negotiated codec, empty when the app doesn't provide one
  */
-static const std::string &webrtc_video_pipeline(const events::App &app, moonlight::webrtc::VideoCodec codec) {
-  switch (codec) {
+static const std::string &webrtc_video_pipeline(const events::App &app,
+                                                const moonlight::webrtc::MediaSelection &media) {
+  switch (media.video) {
   case moonlight::webrtc::VideoCodec::H265:
-    return app.hevc_webrtc_gst_pipeline;
+    return media.hdr ? app.hevc_hdr_webrtc_gst_pipeline : app.hevc_webrtc_gst_pipeline;
   case moonlight::webrtc::VideoCodec::AV1:
-    return app.av1_webrtc_gst_pipeline;
+    return media.hdr ? app.av1_hdr_webrtc_gst_pipeline : app.av1_webrtc_gst_pipeline;
   case moonlight::webrtc::VideoCodec::H264:
   default:
     return app.h264_webrtc_gst_pipeline;
@@ -128,20 +129,25 @@ setup_moonlight_handlers(const immer::box<state::AppState> &app_state,
           logs::log(logs::debug, "[STREAM_SESSION] Create wayland compositor");
 
           // Start Gstreamer producer pipeline
-          std::thread([session, on_ready, gst_context = app_state->gst_context]() {
-            streaming::start_video_producer(session->session_id,
-                                            session->app->video_producer_buffer_caps,
-                                            session->app->render_node,
-                                            {.width = session->display_mode.width,
-                                             .height = session->display_mode.height,
-                                             .refreshRate = session->display_mode.refreshRate},
-                                            gst_context,
-                                            on_ready,
-                                            session->event_bus);
+          std::thread([session,
+                       on_ready,
+                       gst_context = app_state->gst_context,
+                       hdr_metadata = app_state->config->hdr_metadata]() {
+            streaming::start_video_producer(
+                session->session_id,
+                session->hdr ? session->app->hdr_producer_buffer_caps : session->app->video_producer_buffer_caps,
+                session->hdr,
+                hdr_metadata,
+                session->app->render_node,
+                {.width = session->display_mode.width,
+                 .height = session->display_mode.height,
+                 .refreshRate = session->display_mode.refreshRate},
+                gst_context,
+                on_ready,
+                session->event_bus);
           }).detach();
 
-          // Apps added through the API don't get clip pipelines until the config is loaded again
-          if (app_state->config->clip && !session->app->h264_clip_gst_pipeline.empty()) {
+          if (app_state->config->clip && !streaming::clip::video_pipeline(*session->app, session->hdr).empty()) {
             std::thread(streaming::clip::start_session_recorder,
                         session,
                         *app_state->config->clip,
@@ -253,6 +259,7 @@ setup_moonlight_handlers(const immer::box<state::AppState> &app_state,
                           .wayland_render_node = run_session->stream_session->app->render_node,
                           .runner_render_node = run_session->stream_session->app->render_node,
                           .video_producer_buffer_caps = run_session->stream_session->app->video_producer_buffer_caps,
+                          .hdr = run_session->stream_session->hdr,
                       },
                   .wayland_display = run_session->stream_session->wayland_display->load(),
                   .audio_server = audio_server,
@@ -315,8 +322,10 @@ setup_moonlight_handlers(const immer::box<state::AppState> &app_state,
   /* Browser sessions: no RTSP handshake nor RTP ping, the consumer starts right away */
   handlers.push_back(app_state->event_bus->register_handler<immer::box<events::WebRTCSession>>(
       [ev_bus = app_state->event_bus,
-       running_sessions = app_state->running_sessions](const immer::box<events::WebRTCSession> &sess) {
-        std::thread([sess, ev_bus, running_sessions]() {
+       running_sessions = app_state->running_sessions,
+       lobbies = app_state->lobbies,
+       hdr_metadata = app_state->config->hdr_metadata](const immer::box<events::WebRTCSession> &sess) {
+        std::thread([sess, ev_bus, running_sessions, lobbies, hdr_metadata]() {
           auto fail = [&sess](std::string_view reason) {
             logs::log(logs::warning, "[WEBRTC] Session {}: {}", sess->session_id, reason);
             if (sess->answer.get()) {
@@ -331,7 +340,7 @@ setup_moonlight_handlers(const immer::box<state::AppState> &app_state,
           if (!sess->peer.get() || !streaming::webrtc::is_available()) {
             return fail("WebRTC streaming is not available");
           }
-          const auto &video_pipeline = webrtc_video_pipeline(*session->app, sess->media.video);
+          const auto &video_pipeline = webrtc_video_pipeline(*session->app, sess->media);
           if (video_pipeline.empty() || session->app->opus_webrtc_gst_pipeline.empty()) {
             return fail("the app has no WebRTC pipeline for the negotiated codec");
           }
@@ -344,6 +353,8 @@ setup_moonlight_handlers(const immer::box<state::AppState> &app_state,
                                                      .media = sess->media,
                                                      .offer_sdp = sess->offer_sdp,
                                                      .producer_id = sess->producer_id,
+                                                     .hdr = state::is_producer_hdr(*session, lobbies->load()),
+                                                     .hdr_metadata = hdr_metadata,
                                                      .app_name = sess->app_name,
                                                      .video_pipeline = video_pipeline,
                                                      .audio_pipeline = session->app->opus_webrtc_gst_pipeline,

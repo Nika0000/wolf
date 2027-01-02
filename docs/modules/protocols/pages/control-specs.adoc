@@ -84,6 +84,32 @@ The format of the remaining data depends on the message type.
 
 The following events are originating from the server and will be sent to Moonlight clients.
 
+=== HDR mode
+
+Moonlight starts every connection with HDR off. Wolf sends this packet when the client of an HDR session connects,
+and on every switch to another video producer (joining or leaving a lobby), where `on` tells whether the new one is HDR.
+
+.The payload for an HDR mode packet (bytes)
+[bytefield,format=svg,align="center"]
+....
+include::{includedir}/bytefield-shared.edn[]
+(draw-input-header 0x010e)
+
+(draw-box "on" {:span 1})
+(draw-gap "HDR10 metadata" {:gap 10})
+(draw-bottom)
+....
+
+The metadata is `SS_HDR_METADATA` from moonlight-common-c: 13 little-endian 16-bit values.
+
+* Red, green and blue display primaries, each as x and y in units of 1/50000
+* White point, x and y
+* Maximum display luminance in nits, minimum in 1/10000 of a nit
+* Maximum content light level, maximum frame average light level and maximum full frame luminance, in nits
+
+Wolf sends BT.2020 primaries, a D65 white point and the luminance of `hdr_max_luminance`, 1000 nit by default, which is
+also the MaxCLL. The MaxFALL is 400, less on a dimmer display.
+
 === Rumble data
 
 A simple schema for a controller number and low/high frequencies

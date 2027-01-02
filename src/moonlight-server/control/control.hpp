@@ -5,6 +5,7 @@
 #include <events/events.hpp>
 #include <helpers/logger.hpp>
 #include <moonlight/control.hpp>
+#include <mutex>
 #include <range/v3/view.hpp>
 #include <state/data-structures.hpp>
 #include <thread>
@@ -16,7 +17,9 @@ using namespace wolf::core;
 
 void run_control(int port,
                  const state::SessionsAtoms &running_sessions,
+                 const std::shared_ptr<immer::atom<immer::vector<events::Lobby>>> &lobbies,
                  const std::shared_ptr<events::EventBusType> &event_bus,
+                 const moonlight::control::HdrMetadata &hdr_metadata,
                  int peers = 20,
                  std::chrono::milliseconds timeout = 1000ms,
                  const std::string &host_ip = "0.0.0.0");
@@ -27,7 +30,8 @@ std::shared_ptr<ENetPeer> to_shared_ptr(ENetPeer *peer);
 
 bool encrypt_and_send(std::string_view payload,
                       std::string_view aes_key,
-                      immer::box<std::shared_ptr<ENetPeer>> connected_client);
+                      immer::box<std::shared_ptr<ENetPeer>> connected_client,
+                      std::mutex &enet_mutex);
 
 bool init();
 

@@ -27,7 +27,7 @@ std::string build_pipeline(const PeerParams &params) {
                        fmt::arg("slices_per_frame", 1),
                        fmt::arg("channels", 2),
                        fmt::arg("color_range", "mpeg2"),
-                       fmt::arg("color_space", params.offer.hdr ? "bt2020" : "bt709"),
+                       fmt::arg("color_space", params.session.hdr ? "bt2020" : "bt709"),
                        fmt::arg("video_pt", static_cast<int>(params.media.video_pt)),
                        fmt::arg("audio_pt", static_cast<int>(params.media.audio_pt)));
   };
@@ -266,10 +266,8 @@ void Peer::Impl::handle_control_open() {
   // As an ENet connect for Moonlight: restarts the idle countdown of a resumed session
   params.session.event_bus->fire_event(
       immer::box<events::ResumeStreamEvent>(events::ResumeStreamEvent{.session_id = params.session.session_id}));
-  if (params.offer.hdr) {
-    // HdrMode without metadata: 0x010e, length 1, enabled
-    const char hdr_mode[] = {0x0e, 0x01, 0x01, 0x00, 0x01};
-    send_control({hdr_mode, sizeof(hdr_mode)});
+  if (params.hdr) {
+    send_control(moonlight::control::hdr_mode_packet(true, params.hdr_metadata));
   }
 }
 
@@ -490,6 +488,10 @@ static void set_codec_preferences(GstElement *webrtc, const moonlight::webrtc::M
                                  G_TYPE_INT,
                                  90000,
                                  nullptr);
+      if (media.video == VideoCodec::H265) {
+        // Browsers offer Main and Main10 as two payloads
+        gst_caps_set_simple(caps, "profile-id", G_TYPE_STRING, media.hdr ? "2" : "1", nullptr);
+      }
     } else if (peer_media && g_str_equal(peer_media, "audio")) {
       caps = gst_caps_new_simple("application/x-rtp",
                                  "media",
@@ -590,9 +592,7 @@ void start_streaming_webrtc(const std::shared_ptr<Peer> &peer,
         [sess_id = params.session.session_id, gst_pipeline](const immer::box<events::IDRRequestEvent> &ev) {
           if (ev->session_id == sess_id) {
             logs::log(logs::debug, "[GSTREAMER] Forcing IDR");
-            wolf::core::gstreamer::send_message(
-                gst_pipeline.get(),
-                gst_structure_new("GstForceKeyUnit", "all-headers", G_TYPE_BOOLEAN, TRUE, NULL));
+            force_idr(gst_pipeline.get());
           }
         });
 
@@ -607,7 +607,9 @@ void start_streaming_webrtc(const std::shared_ptr<Peer> &peer,
 
     auto switch_producer_handler = event_bus->register_handler<immer::box<events::SwitchStreamProducerEvents>>(
         [sess_id = params.session.session_id,
-         gst_pipeline](const immer::box<events::SwitchStreamProducerEvents> &switch_ev) {
+         hdr_metadata = params.hdr_metadata,
+         gst_pipeline,
+         weak = impl.weak_from_this()](const immer::box<events::SwitchStreamProducerEvents> &switch_ev) {
           if (switch_ev->session_id != sess_id) {
             return;
           }
@@ -624,6 +626,10 @@ void start_streaming_webrtc(const std::shared_ptr<Peer> &peer,
             } else {
               logs::log(logs::error, "[GSTREAMER] Failed to get {} interpipesrc for {}", kind, sess_id);
             }
+          }
+          force_idr(gst_pipeline.get());
+          if (auto peer = weak.lock()) {
+            peer->send_control(moonlight::control::hdr_mode_packet(switch_ev->hdr, hdr_metadata));
           }
         });
 

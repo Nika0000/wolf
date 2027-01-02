@@ -1,4 +1,6 @@
 #include <crypto/src/sign.hpp>
+#include <filesystem>
+#include <fstream>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_container_properties.hpp>
@@ -28,6 +30,7 @@ TEST_CASE("LocalState load TOML", "[LocalState]") {
   REQUIRE(state.hostname == "Wolf");
   REQUIRE(state.uuid == "0000-1111-2222-3333");
   REQUIRE(state.support_hevc);
+  REQUIRE_FALSE(state.support_hdr);
 
   SECTION("Apps") {
     auto moonlight_profile = state::get_moonlight_profile(state);
@@ -79,6 +82,136 @@ TEST_CASE("LocalState load TOML", "[LocalState]") {
     REQUIRE(state.paired_clients->load().get()[0]->settings.h_scroll_acceleration == 10.2f);
     REQUIRE_THAT(state.paired_clients->load().get()[0]->app_state_folder, Equals("some/folder"));
   }
+}
+
+TEST_CASE("Vulkan software bridge for non-compositor apps", "[LocalState]") {
+  auto event_bus = std::make_shared<events::EventBusType>();
+  auto running_sessions = std::make_shared<immer::atom<immer::vector<events::StreamSession>>>();
+  auto state = state::load_or_default("config.vulkan.test.toml", event_bus, running_sessions);
+
+  auto moonlight_profile = state::get_moonlight_profile(state);
+  REQUIRE(moonlight_profile);
+  immer::vector<immer::box<events::App>> apps = moonlight_profile.value()->apps->load();
+  REQUIRE_THAT(apps, Catch::Matchers::SizeIs(2));
+
+  auto compositor_app = apps.at(0); // Firefox: default source, runs the compositor
+  // Without a GPU the vendor is unknown, zero copy is disabled and the fake
+  // Vulkan entry is filtered out: nothing to test here.
+  if (compositor_app->h264_gst_pipeline.find("vulkan_h264_pipeline") == std::string::npos) {
+    SKIP("no GPU detected: the Vulkan encoder is filtered out without zero copy");
+  }
+
+  // Compositor apps keep the bare Vulkan zero-copy params
+  REQUIRE_THAT(compositor_app->h264_gst_pipeline,
+               Equals(fmt::format("{} !\nvulkan_zero_copy !\nvulkan_h264_pipeline !\nvideo_sink",
+                                  "interpipesrc name=interpipesrc_{}_video")));
+
+  // The non-compositor app gets the software bridge instead of the bare caps.
+  // Plain concatenation: fmt::format does not process braces in arguments.
+  auto software_app = apps.at(1); // Test ball: custom source, no compositor
+  auto expected_software_pipeline = std::string("override DEFAULT SOURCE !\n") +
+                                    "videoconvertscale !\nvulkanupload !\n"
+                                    "video/x-raw(memory:VulkanImage), format=NV12, width={width}, "
+                                    "height={height}, pixel-aspect-ratio=1/1" +
+                                    " !\nvulkan_h264_pipeline !\nvideo_sink";
+  REQUIRE_THAT(software_app->h264_gst_pipeline, Equals(expected_software_pipeline));
+
+  // Family consistency: the fake software HEVC/AV1 encoders cannot consume
+  // Vulkan images and are disabled when the H264 encoder is Vulkan
+  REQUIRE(software_app->hevc_gst_pipeline.empty());
+  REQUIRE(software_app->av1_gst_pipeline.empty());
+}
+
+TEST_CASE("HDR settings missing from a config come from the defaults", "[LocalState]") {
+  using wolf::config::GstEncoder;
+  using wolf::config::GstVideoCfg;
+  const GstEncoder va{.plugin_name = "va", .check_elements = {"vah265enc"}};
+  const GstEncoder va_lp{.plugin_name = "va", .check_elements = {"vah265lpenc"}};
+  auto builtin = va;
+  builtin.encoder_pipeline_hdr = "default";
+  auto changed = va;
+  changed.encoder_pipeline_hdr = "changed";
+
+  GstVideoCfg video{.defaults = {{"va", {}}}, .hevc_encoders = {va, va_lp, changed}};
+  state::add_hdr_defaults(video, {.defaults = {{"va", {.video_params_hdr = "params"}}}, .hevc_encoders = {builtin}});
+
+  REQUIRE(video.defaults.at("va").video_params_hdr == "params");
+  REQUIRE(video.hevc_encoders[0].encoder_pipeline_hdr == "default");
+  REQUIRE_FALSE(video.hevc_encoders[1].encoder_pipeline_hdr);
+  REQUIRE(video.hevc_encoders[2].encoder_pipeline_hdr == "changed");
+}
+
+TEST_CASE("HDR is not advertised without an encoder that can do it", "[LocalState]") {
+  std::ifstream source("config.test.toml");
+  std::string config{std::istreambuf_iterator<char>(source), {}};
+  auto section = config.find("[gstreamer.video]");
+  REQUIRE(section != std::string::npos);
+  config.insert(config.find('\n', section) + 1, "hdr = true\nhdr_max_luminance = 600\n");
+  std::ofstream("config.hdr.test.toml") << config;
+
+  auto event_bus = std::make_shared<events::EventBusType>();
+  auto running_sessions = std::make_shared<immer::atom<immer::vector<events::StreamSession>>>();
+  auto state = state::load_or_default("config.hdr.test.toml", event_bus, running_sessions);
+
+  REQUIRE_FALSE(state.support_hdr);
+  REQUIRE(state.hdr_metadata.max_display_luminance == 600);
+  auto moonlight_profile = state::get_moonlight_profile(state);
+  REQUIRE(moonlight_profile);
+  immer::vector<immer::box<events::App>> apps = moonlight_profile.value()->apps->load();
+  for (const auto &app : apps) {
+    REQUIRE_FALSE(app->base.support_hdr);
+    REQUIRE(app->hevc_hdr_gst_pipeline.empty());
+  }
+}
+
+TEST_CASE("Config migration keeps the user's settings", "[LocalState]") {
+  auto config_file = std::string("config.migration.test.toml");
+  auto backup = config_file + ".v6.old";
+  std::filesystem::remove(backup);
+  std::ofstream(config_file) << R"(
+hostname = "Old host"
+uuid = "old-uuid"
+config_version = 6
+
+[[paired_clients]]
+client_cert = "A VERY VALID CERTIFICATE"
+app_state_folder = "some/folder"
+
+[[profiles]]
+id = "moonlight-profile-id"
+
+[[profiles.apps]]
+title = "Mine"
+
+[profiles.apps.runner]
+type = "process"
+run_cmd = "true"
+
+[gstreamer.webrtc]
+h264_video_sink = "my_webrtc_sink"
+
+[gstreamer.clip]
+enabled = true
+duration_sec = 45
+)";
+
+  auto event_bus = std::make_shared<events::EventBusType>();
+  auto running_sessions = std::make_shared<immer::atom<immer::vector<events::StreamSession>>>();
+  auto state = state::load_or_default(config_file, event_bus, running_sessions);
+
+  REQUIRE(std::filesystem::exists(backup));
+  REQUIRE(state.hostname == "Old host");
+  REQUIRE(state.uuid == "old-uuid");
+  REQUIRE_THAT(state.paired_clients->load().get(), Catch::Matchers::SizeIs(1));
+  REQUIRE(state.clip.has_value());
+  REQUIRE(state.clip->duration_sec == 45);
+
+  auto moonlight_profile = state::get_moonlight_profile(state);
+  REQUIRE(moonlight_profile);
+  immer::vector<immer::box<events::App>> apps = moonlight_profile.value()->apps->load();
+  REQUIRE_THAT(apps, Catch::Matchers::SizeIs(1));
+  REQUIRE_THAT(apps.at(0)->base.title, Equals("Mine"));
+  REQUIRE_THAT(apps.at(0)->h264_webrtc_gst_pipeline, Catch::Matchers::ContainsSubstring("my_webrtc_sink"));
 }
 
 TEST_CASE("LocalState pairing information", "[LocalState]") {
@@ -216,6 +349,8 @@ TEST_CASE("Mocked serverinfo", "[MoonlightProtocol]") {
                              displayModes,
                              false,
                              true,
+                             false,
+                             false,
                              false);
 
     REQUIRE(xml_to_str(result) ==
@@ -241,6 +376,26 @@ TEST_CASE("Mocked serverinfo", "[MoonlightProtocol]") {
     REQUIRE(result.get<bool>("root.PairStatus") == false);
   }
 
+  SECTION("server_info advertises the 10-bit codecs when HDR is available") {
+    auto result = serverinfo(false,
+                             0,
+                             0,
+                             1,
+                             cfg.uuid,
+                             cfg.hostname,
+                             "AA:BB:CC:DD",
+                             "192.168.1.1",
+                             displayModes,
+                             true,
+                             true,
+                             true,
+                             true,
+                             true);
+    REQUIRE(result.get<int>("root.ServerCodecModeSupport") ==
+            (VIDEO_FORMAT_H264 | VIDEO_FORMAT_H265 | VIDEO_FORMAT_H265_MAIN10 | VIDEO_FORMAT_AV1_MAIN8 |
+             VIDEO_FORMAT_AV1_MAIN10));
+  }
+
   SECTION("server_info conforms with the expected AV1 response") {
     auto result = serverinfo(true,
                              0,
@@ -253,7 +408,9 @@ TEST_CASE("Mocked serverinfo", "[MoonlightProtocol]") {
                              displayModes,
                              true,
                              false,
-                             true);
+                             true,
+                             false,
+                             false);
 
     REQUIRE(xml_to_str(result) ==
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"

@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <immer/flex_vector.hpp>
 #include <memory>
+#include <span>
 #include <state/serialised_config.hpp>
 #include <streaming/streaming.hpp>
 
@@ -42,15 +43,21 @@ struct SavedClip {
 
 /**
  * The largest clip size that has the shape of a `width`x`height` stream and is within both the configured size and
- * the stream's, in the even numbers H.264 needs
+ * the stream's, in the even numbers 4:2:0 needs
  */
 wolf::config::GstClipCfg fit_to_stream(wolf::config::GstClipCfg cfg, int width, int height);
+
+/** The clip video pipeline of `app` for a producer, empty when no clip can be recorded */
+const std::string &video_pipeline(const events::App &app, bool hdr);
 
 /** All the saved clips, newest first */
 std::vector<SavedClip> list_clips(const std::filesystem::path &wolf_state_folder);
 
 /** The video of a clip, only ids that list_clips returns are found */
 std::optional<std::filesystem::path> find_clip(const std::filesystem::path &wolf_state_folder, std::string_view id);
+
+/** Renders PQ BT.2020 pixels in SDR, in place */
+void tone_map_pq(std::span<std::uint8_t> rgbx);
 
 /** The JPEG next to `video`, missing when the clip couldn't be decoded */
 std::filesystem::path thumbnail_of(std::filesystem::path video);

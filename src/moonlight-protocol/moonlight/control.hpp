@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <array>
 #include <boost/endian/conversion.hpp>
 #include <core/input.hpp>
@@ -6,6 +7,7 @@
 #include <cstdint>
 #include <helpers/utils.hpp>
 #include <memory>
+#include <string>
 
 namespace moonlight::control {
 
@@ -304,6 +306,37 @@ struct CONTROLLER_BATTERY_PACKET : INPUT_PKT {
 
 } // namespace pkts
 
+struct Chromaticity {
+  std::uint16_t x; // Normalized to 50000
+  std::uint16_t y;
+};
+
+/** moonlight-common-c's SS_HDR_METADATA */
+struct HdrMetadata {
+  Chromaticity display_primaries[3]; // RGB order
+  Chromaticity white_point;
+  std::uint16_t max_display_luminance; // nits
+  std::uint16_t min_display_luminance; // 1/10000th of a nit
+  std::uint16_t max_content_light_level;
+  std::uint16_t max_frame_average_light_level;
+  std::uint16_t max_full_frame_luminance;
+};
+static_assert(sizeof(HdrMetadata) == 26);
+
+/** HDR10: BT.2020 primaries, D65 white point and a mastering display of `peak` nits */
+static constexpr HdrMetadata hdr10_metadata(std::uint16_t peak) {
+  const auto full_frame = std::min<std::uint16_t>(peak, 400);
+  return {.display_primaries = {{35400, 14600}, {8500, 39850}, {6550, 2300}},
+          .white_point = {15635, 16450},
+          .max_display_luminance = peak,
+          .min_display_luminance = 1,
+          .max_content_light_level = peak,
+          .max_frame_average_light_level = full_frame,
+          .max_full_frame_luminance = full_frame};
+}
+
+static constexpr HdrMetadata HDR10_METADATA = hdr10_metadata(1000);
+
 static constexpr int GCM_TAG_SIZE = 16;
 static constexpr int MAX_PAYLOAD_SIZE = 128;
 static constexpr std::uint32_t TERMINATE_REASON_GRACEFULL = boost::endian::native_to_big(0x80030023);
@@ -317,6 +350,20 @@ struct ControlTerminatePacket {
   ControlPacket header = {.type = pkts::TERMINATION, .length = sizeof(std::uint32_t)};
   std::uint32_t reason = TERMINATE_REASON_GRACEFULL;
 };
+
+#pragma pack(push, 1)
+struct ControlHdrModePacket {
+  ControlPacket header = {.type = pkts::HDR_MODE, .length = sizeof(std::uint8_t) + sizeof(HdrMetadata)};
+  std::uint8_t enable = 0;
+  HdrMetadata metadata = {};
+};
+#pragma pack(pop)
+static_assert(sizeof(ControlHdrModePacket) == 31);
+
+inline std::string hdr_mode_packet(bool hdr, const HdrMetadata &metadata) {
+  auto packet = ControlHdrModePacket{.enable = hdr, .metadata = hdr ? metadata : HdrMetadata{}};
+  return {reinterpret_cast<const char *>(&packet), sizeof(packet)};
+}
 
 struct ControlRumblePacket {
   ControlPacket header;

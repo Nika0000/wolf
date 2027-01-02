@@ -12,6 +12,7 @@
 #include <gstreamer-1.0/gst/app/gstappsrc.h>
 #include <immer/box.hpp>
 #include <memory>
+#include <moonlight/control.hpp>
 #include <moonlight/fec.hpp>
 
 namespace streaming {
@@ -50,8 +51,16 @@ inline void end_pipeline(GstElement *pipeline) {
   gst_element_post_message(pipeline, gst_message_new_eos(GST_OBJECT(pipeline)));
 }
 
+// Force IDR event, see: https://github.com/centricular/gstwebrtc-demos/issues/186
+// https://gstreamer.freedesktop.org/documentation/additional/design/keyframe-force.html?gi-language=c
+inline void force_idr(GstElement *pipeline) {
+  gstreamer::send_message(pipeline, gst_structure_new("GstForceKeyUnit", "all-headers", G_TYPE_BOOLEAN, TRUE, NULL));
+}
+
 void start_video_producer(const std::string &session_id,
                           const std::string &buffer_format,
+                          bool hdr,
+                          const moonlight::control::HdrMetadata &hdr_metadata,
                           const std::string &render_node,
                           const wolf::core::virtual_display::DisplayMode &display_mode,
                           std::shared_ptr<immer::atom<gst_video_context::gst_context_ptr>> video_context,
@@ -152,6 +161,12 @@ inline void init() {
    */
   gst_init(nullptr, nullptr);
   logs::log(logs::info, "Gstreamer version: {}", get_gst_version());
+
+  // The vulkan plugin creates a Vulkan instance when it loads. Left to the first session, that overlaps the
+  // compositor's first EGL initialisation and segfaults in the NVIDIA driver
+  if (auto vulkan = gst_plugin_load_by_name("vulkan")) {
+    gst_object_unref(vulkan);
+  }
 
   gst_element_register(nullptr, "rtpmoonlightpay_video", GST_RANK_PRIMARY, gst_TYPE_rtp_moonlight_pay_video);
   gst_element_register(nullptr, "rtpmoonlightpay_audio", GST_RANK_PRIMARY, gst_TYPE_rtp_moonlight_pay_audio);

@@ -419,6 +419,14 @@ TEST_CASE("Sessions APIs", "[API]") {
       .app_id = "304556286",               // test cfg file
       .client_id = "10594003729173467913", // test cfg file
   };
+
+  // The test server can't produce HDR
+  auto hdr_session = session;
+  hdr_session.hdr = true;
+  response = req(curl.get(), HTTPMethod::POST, "http://localhost/api/v1/sessions/add", rfl::json::write(hdr_session));
+  REQUIRE(response);
+  REQUIRE_THAT(response->second, ContainsSubstring("HDR is not available"));
+
   response = req(curl.get(), HTTPMethod::POST, "http://localhost/api/v1/sessions/add", rfl::json::write(session));
   REQUIRE(response);
   REQUIRE_THAT(response->second, Catch::Matchers::ContainsSubstring("{\"success\":true,\"session_id\":"));
@@ -486,6 +494,28 @@ TEST_CASE("Sessions APIs", "[API]") {
                  rfl::json::write(StreamSessionSaveClipRequest{.session_id = "not-a-session"}));
   REQUIRE(response);
   REQUIRE_THAT(response->second, ContainsSubstring("Invalid session_id"));
+
+  // The test server can't produce HDR, its apps have no HDR clip pipeline
+  auto set_hdr = [&](bool hdr) {
+    auto session = *state::get_session_by_id(running_sessions->load().get(), session_id);
+    session.hdr = hdr;
+    running_sessions->update([&](const immer::vector<events::StreamSession> &sessions) {
+      return state::remove_session(sessions, session).push_back(session);
+    });
+  };
+  set_hdr(true);
+  clipped_session.clear();
+  response = req(curl.get(),
+                 HTTPMethod::POST,
+                 "http://localhost/api/v1/sessions/clip",
+                 rfl::json::write(StreamSessionSaveClipRequest{.session_id = session_id}));
+  REQUIRE(response);
+  REQUIRE_THAT(response->second, ContainsSubstring("No clip is recorded"));
+  REQUIRE(clipped_session.empty());
+  response = req(curl.get(), HTTPMethod::GET, "http://localhost/api/v1/sessions");
+  REQUIRE(response);
+  REQUIRE_THAT(response->second, ContainsSubstring("\"hdr\":true"));
+  set_hdr(false);
 
   // Test that we can stop a session, the reply is held until its runner container has exited,
   // and the one of the lobby that it leaves empty
@@ -655,6 +685,173 @@ TEST_CASE("Lobby relays a device unplug to its runner", "[API]") {
   REQUIRE(relayed_to_lobby == 1);
 }
 
+TEST_CASE("Sessions created through the API in HDR join HDR lobbies", "[API]") {
+  auto event_bus = std::make_shared<events::EventBusType>();
+  auto running_sessions = std::make_shared<immer::atom<immer::vector<events::StreamSession>>>();
+  auto config = state::load_or_default("config.test.toml", event_bus, running_sessions);
+  config.support_hdr = true;
+  config.hdr_producer_buffer_caps = "hdr-caps";
+  auto app_state = immer::box<state::AppState>(state::AppState{
+      .config = {config},
+      .pairing_cache = std::make_shared<immer::atom<immer::map<std::string, state::PairCache>>>(),
+      .pairing_atom = std::make_shared<immer::atom<immer::map<std::string, immer::box<events::PairSignal>>>>(),
+      .event_bus = event_bus,
+      .lobbies = std::make_shared<immer::atom<immer::vector<events::Lobby>>>(),
+      .running_sessions = running_sessions});
+
+  events::Lobby lobby{.id = "hdr-lobby",
+                      .name = "test_lobby",
+                      .started_by_profile_id = "test_profile",
+                      .multi_user = true,
+                      .stop_when_everyone_leaves = false,
+                      .hdr = true};
+  app_state->lobbies->update([&](const immer::vector<events::Lobby> &lobbies) { return lobbies.push_back(lobby); });
+  auto lobbies_handlers = sessions::setup_lobbies_handlers(app_state, api_runtime_dir(), {});
+
+  auto runtime_dir = api_runtime_dir();
+  std::thread server_thread([app_state, runtime_dir]() { wolf::api::start_server(runtime_dir, app_state); });
+  server_thread.detach();
+  std::this_thread::sleep_for(std::chrono::milliseconds(42)); // Wait for the server to start
+
+  auto socket_path = api_socket_path();
+  auto curl = curl_ptr(curl_easy_init(), ::curl_easy_cleanup);
+  curl_easy_setopt(curl.get(), CURLOPT_UNIX_SOCKET_PATH, socket_path.c_str());
+  curl_easy_setopt(curl.get(), CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_0);
+
+  auto require_joins_in_hdr = [&](const std::string &url, const std::string &body) {
+    auto response = req(curl.get(), HTTPMethod::POST, url, body);
+    REQUIRE(response);
+    auto session_id = rfl::json::read<StreamSessionCreated>(response->second).value().session_id;
+    auto session = state::get_session_by_id(running_sessions->load().get(), session_id);
+    REQUIRE(session->hdr);
+    REQUIRE(session->app->hdr_producer_buffer_caps == "hdr-caps");
+
+    auto join = events::JoinLobbyEvent{.lobby_id = "hdr-lobby", .moonlight_session_id = session_id};
+    event_bus->fire_event(immer::box<events::JoinLobbyEvent>(join));
+    REQUIRE(join.error_message.get()->get_future().get().empty());
+  };
+
+  require_joins_in_hdr("http://localhost/api/v1/sessions/create",
+                       R"({"client_ip":"127.0.0.1","aes_key":"","aes_iv":"","rtsp_fake_ip":"","video_width":1920,)"
+                       R"("video_height":1080,"video_refresh_rate":60,"audio_channel_count":2,"hdr":true,)"
+                       R"("hevc_hdr_gst_pipeline":"custom","runner":{"type":"process","run_cmd":"true"}})");
+  require_joins_in_hdr(
+      "http://localhost/api/v1/sessions/add",
+      rfl::json::write(rfl::Reflector<events::StreamSession>::ReflType{.client_ip = "127.0.0.1", .hdr = true}));
+  REQUIRE(running_sessions->load()->at(0).app->hevc_hdr_gst_pipeline == "custom");
+
+  // HDR frames only come out of the virtual compositor
+  auto response = req(curl.get(),
+                      HTTPMethod::POST,
+                      "http://localhost/api/v1/sessions/create",
+                      R"({"client_ip":"127.0.0.1","aes_key":"","aes_iv":"","rtsp_fake_ip":"","video_width":1920,)"
+                      R"("video_height":1080,"video_refresh_rate":60,"audio_channel_count":2,"hdr":true,)"
+                      R"("start_virtual_compositor":false,"runner":{"type":"process","run_cmd":"true"}})");
+  REQUIRE(response);
+  REQUIRE_THAT(rfl::json::read<GenericErrorResponse>(response->second).value().error, Equals("HDR is not available"));
+}
+
+TEST_CASE("An HDR lobby refuses a session without HDR and records no clips", "[API]") {
+  auto event_bus = std::make_shared<events::EventBusType>();
+  auto running_sessions = std::make_shared<immer::atom<immer::vector<events::StreamSession>>>();
+  auto config = state::load_or_default("config.test.toml", event_bus, running_sessions);
+  config.clip = wolf::config::GstClipCfg{.enabled = true};
+  auto app_state = immer::box<state::AppState>(state::AppState{
+      .config = {config},
+      .pairing_cache = std::make_shared<immer::atom<immer::map<std::string, state::PairCache>>>(),
+      .pairing_atom = std::make_shared<immer::atom<immer::map<std::string, immer::box<events::PairSignal>>>>(),
+      .event_bus = event_bus,
+      .lobbies = std::make_shared<immer::atom<immer::vector<events::Lobby>>>(),
+      .running_sessions = running_sessions});
+
+  events::Lobby lobby{.id = "hdr-lobby",
+                      .name = "test_lobby",
+                      .started_by_profile_id = "test_profile",
+                      .multi_user = true,
+                      .stop_when_everyone_leaves = false,
+                      .hdr = true};
+  app_state->lobbies->update([&](const immer::vector<events::Lobby> &lobbies) { return lobbies.push_back(lobby); });
+
+  auto app = std::make_shared<events::App>(*state::get_moonlight_profile(config).value()->apps->load()->at(0));
+  app->h264_clip_gst_pipeline = "fakesink";
+  running_sessions->update([app](const immer::vector<events::StreamSession> &sessions) {
+    return sessions.push_back(events::StreamSession{.app = app, .session_id = "1234", .client_id = 1234});
+  });
+
+  auto lobbies_handlers = sessions::setup_lobbies_handlers(app_state, api_runtime_dir(), {});
+  auto join = events::JoinLobbyEvent{.lobby_id = "hdr-lobby", .moonlight_session_id = "1234"};
+  event_bus->fire_event(immer::box<events::JoinLobbyEvent>(join));
+
+  REQUIRE_THAT(join.error_message.get()->get_future().get(),
+               Equals("This lobby is in HDR: enable HDR in Moonlight to join it"));
+  REQUIRE(lobby.connected_sessions->load()->empty());
+
+  running_sessions->update([app](const immer::vector<events::StreamSession> &) {
+    return immer::vector<events::StreamSession>{
+        events::StreamSession{.app = app, .session_id = "1234", .client_id = 1234, .hdr = true}};
+  });
+  auto hdr_join = events::JoinLobbyEvent{.lobby_id = "hdr-lobby", .moonlight_session_id = "1234"};
+  event_bus->fire_event(immer::box<events::JoinLobbyEvent>(hdr_join));
+
+  REQUIRE(hdr_join.error_message.get()->get_future().get().empty());
+  REQUIRE_FALSE(lobby.clip_recorder_started->load());
+}
+
+TEST_CASE("A lobby gets the server's producer caps unless it brings its own", "[API]") {
+  auto event_bus = std::make_shared<events::EventBusType>();
+  auto running_sessions = std::make_shared<immer::atom<immer::vector<events::StreamSession>>>();
+  auto config = state::load_or_default("config.test.toml", event_bus, running_sessions);
+  config.producer_buffer_caps = "video/x-raw(memory:VulkanImage),format=NV12";
+  auto app_state = immer::box<state::AppState>(state::AppState{
+      .config = {config},
+      .pairing_cache = std::make_shared<immer::atom<immer::map<std::string, state::PairCache>>>(),
+      .pairing_atom = std::make_shared<immer::atom<immer::map<std::string, immer::box<events::PairSignal>>>>(),
+      .event_bus = event_bus,
+      .lobbies = std::make_shared<immer::atom<immer::vector<events::Lobby>>>(),
+      .running_sessions = running_sessions});
+
+  std::optional<std::string> caps;
+  auto create_handler = event_bus->register_handler<immer::box<events::CreateLobbyEvent>>(
+      [&caps](const immer::box<events::CreateLobbyEvent> &ev) {
+        caps = ev->video_settings.video_producer_buffer_caps;
+        ev->on_setup_over.get()->set_value(false); // No lobby handlers here, release the waiting request
+      });
+
+  auto runtime_dir = api_runtime_dir();
+  std::thread server_thread([app_state, runtime_dir]() { wolf::api::start_server(runtime_dir, app_state); });
+  server_thread.detach();
+  std::this_thread::sleep_for(std::chrono::milliseconds(42)); // Wait for the server to start
+
+  auto socket_path = api_socket_path();
+  auto curl = curl_ptr(curl_easy_init(), ::curl_easy_cleanup);
+  curl_easy_setopt(curl.get(), CURLOPT_UNIX_SOCKET_PATH, socket_path.c_str());
+  curl_easy_setopt(curl.get(), CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_0);
+
+  auto response = req(curl.get(),
+                      HTTPMethod::POST,
+                      "http://localhost/api/v1/lobbies/create",
+                      R"({"name":"lobby","multi_user":true,"stop_when_everyone_leaves":false,)"
+                      R"("video_settings":{"width":1920,"height":1080,"refresh_rate":60,)"
+                      R"("wayland_render_node":"software","runner_render_node":"software"},)"
+                      R"("audio_settings":{"channel_count":2},"runner_state_folder":"lobby",)"
+                      R"("runner":{"type":"process","run_cmd":"true"}})");
+  REQUIRE(response);
+  REQUIRE_THAT(response->second, ContainsSubstring("\"success\":true"));
+  REQUIRE(caps == config.producer_buffer_caps);
+
+  response = req(curl.get(),
+                 HTTPMethod::POST,
+                 "http://localhost/api/v1/lobbies/create",
+                 R"({"name":"lobby","multi_user":true,"stop_when_everyone_leaves":false,)"
+                 R"("video_settings":{"width":1920,"height":1080,"refresh_rate":60,)"
+                 R"("wayland_render_node":"software","runner_render_node":"software",)"
+                 R"("video_producer_buffer_caps":"video/x-raw"},)"
+                 R"("audio_settings":{"channel_count":2},"runner_state_folder":"lobby",)"
+                 R"("runner":{"type":"process","run_cmd":"true"}})");
+  REQUIRE(response);
+  REQUIRE_THAT(response->second, ContainsSubstring("must be in Vulkan memory"));
+}
+
 TEST_CASE("Lobbies APIs", "[API]") {
   auto event_bus = std::make_shared<events::EventBusType>();
   auto running_sessions = std::make_shared<immer::atom<immer::vector<events::StreamSession>>>();
@@ -714,6 +911,13 @@ TEST_CASE("Lobbies APIs", "[API]") {
     REQUIRE(lobby_res.success);
     REQUIRE(!lobby_res.lobby_id.empty());
     lobby_id = lobby_res.lobby_id;
+
+    // HDR is off in the test config, so no HDR lobby can be created
+    new_lobby.video_settings.hdr = true;
+    response = req(curl.get(), HTTPMethod::POST, "http://localhost/api/v1/lobbies/create", rfl::json::write(new_lobby));
+    REQUIRE(response);
+    REQUIRE_THAT(rfl::json::read<GenericErrorResponse>(response->second).value().error, Equals("HDR is not available"));
+
     // Test that the lobby is listed in the list of lobbies
     response = req(curl.get(), HTTPMethod::GET, "http://localhost/api/v1/lobbies");
     REQUIRE(response);
@@ -1038,4 +1242,70 @@ TEST_CASE("SSE APIs", "[API]") {
   REQUIRE(event.has_value());
   REQUIRE_THAT(event->event, Equals("wolf::core::events::IDRRequestEvent"));
   REQUIRE_THAT(event->data, Equals("{\"session_id\":\"42\"}"));
+}
+
+struct EnvRunner : events::Runner {
+  std::string image = "ghcr.io/games-on-whales/steam:edge";
+  std::vector<std::string> app_env;
+  immer::map<std::string, std::string> received;
+
+  void run(std::string_view,
+           std::string_view,
+           std::string_view,
+           std::shared_ptr<events::devices_atom_queue>,
+           const immer::array<std::string> &,
+           const immer::array<std::pair<std::string, std::string>> &,
+           const immer::map<std::string, std::string> &env_variables,
+           std::string_view) override {
+    received = env_variables;
+  }
+
+  events::RunnerTypes serialize() const override {
+    return wolf::config::AppDocker{.name = "app", .image = image, .env = app_env};
+  }
+};
+
+TEST_CASE("HDR runners get the HDR variables unless the app sets them", "[API]") {
+  auto runner = std::make_shared<EnvRunner>();
+  const std::string id = "session";
+  const std::string folder = "/tmp";
+  const std::optional<wolf::core::sessions::AudioServer> audio_server;
+  auto start = [&](bool hdr) {
+    wolf::core::sessions::start_runner(runner,
+                                       std::make_shared<events::devices_atom_queue>(),
+                                       immer::box<wolf::core::sessions::RunnerArgs>{wolf::core::sessions::RunnerArgs{
+                                           .session_id = id,
+                                           .video_settings = {.hdr = hdr},
+                                           .wayland_display = nullptr,
+                                           .audio_server = audio_server,
+                                           .audio_sink = nullptr,
+                                           .host = immer::box<state::Host>{},
+                                           .app_local_state_folder = folder,
+                                           .app_host_state_folder = folder,
+                                           .xdg_runtime_dir = folder,
+                                           .client_settings = immer::box<wolf::config::ClientSettings>{}}});
+  };
+
+  start(false);
+  REQUIRE(runner->received.find("DXVK_HDR") == nullptr);
+  REQUIRE(runner->received.find("WOLF_HDR") == nullptr);
+  REQUIRE(runner->received.find("GAMESCOPE_MODE") == nullptr);
+
+  start(true);
+  REQUIRE(runner->received.at("DXVK_HDR") == "1");
+  REQUIRE(runner->received.at("WOLF_HDR") == "1");
+  REQUIRE(runner->received.at("GAMESCOPE_MODE") == "-b --hdr-enabled");
+
+  runner->app_env = {"GAMESCOPE_MODE=-f", "WOLF_HDR=0"};
+  start(true);
+  REQUIRE(runner->received.at("DXVK_HDR") == "1");
+  REQUIRE(runner->received.find("WOLF_HDR") == nullptr);
+  REQUIRE(runner->received.find("GAMESCOPE_MODE") == nullptr);
+
+  runner->app_env = {};
+  runner->image = "ghcr.io/games-on-whales/lutris:edge";
+  start(true);
+  REQUIRE(runner->received.at("DXVK_HDR") == "1");
+  REQUIRE(runner->received.at("WOLF_HDR") == "1");
+  REQUIRE(runner->received.find("GAMESCOPE_MODE") == nullptr);
 }

@@ -1342,6 +1342,9 @@
           "stop_when_everyone_leaves": {
             "type": "boolean"
           },
+          "hdr": {
+            "type": "boolean"
+          },
           "runner": {
             "anyOf": [
               {
@@ -1366,6 +1369,7 @@
           "started_by_profile_id",
           "pin_required",
           "stop_when_everyone_leaves",
+          "hdr",
           "runner",
           "connected_sessions"
         ]
@@ -1467,6 +1471,16 @@
             ]
           },
           "start_audio_server": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hdr": {
             "anyOf": [
               {
                 "type": "boolean"
@@ -2288,8 +2302,30 @@
               }
             ]
           },
+          "hevc_hdr_gst_pipeline": {
+            "description": "HEVC Main10 GStreamer pipeline of HDR sessions (optional, will use defaults if not provided)",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "av1_gst_pipeline": {
             "description": "AV1 GStreamer pipeline (optional, will use defaults if not provided)",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "av1_hdr_gst_pipeline": {
+            "description": "AV1 10-bit GStreamer pipeline of HDR sessions (optional, will use defaults if not provided)",
             "anyOf": [
               {
                 "type": "string"
@@ -2334,6 +2370,17 @@
           },
           "start_audio_server": {
             "description": "Start audio server (optional, defaults to true)",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hdr": {
+            "description": "HDR session (optional, defaults to false)",
             "anyOf": [
               {
                 "type": "boolean"
@@ -2997,7 +3044,24 @@
             "type": "string"
           },
           "video_producer_buffer_caps": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hdr": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -3005,8 +3069,7 @@
           "height",
           "refresh_rate",
           "wayland_render_node",
-          "runner_render_node",
-          "video_producer_buffer_caps"
+          "runner_render_node"
         ]
       },
       "wolf__core__virtual_display__DisplayMode": {

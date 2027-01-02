@@ -95,6 +95,15 @@ struct App {
   /* The clip recorder, empty when clips are disabled */
   std::string h264_clip_gst_pipeline = "";
   std::string opus_clip_gst_pipeline = "";
+
+  // Empty unless HDR is available. Every app gets the pipelines, Moonlight asks for 10-bit whatever the app
+  std::string hdr_producer_buffer_caps = "";
+  std::string hevc_hdr_gst_pipeline = "";
+  std::string hevc_hdr_webrtc_gst_pipeline = "";
+  std::string hevc_hdr_clip_gst_pipeline = "";
+  // Also empty when the GPU or the encoder can't do AV1 in 10 bit
+  std::string av1_hdr_gst_pipeline = "";
+  std::string av1_hdr_webrtc_gst_pipeline = "";
 };
 
 struct Profile {
@@ -141,6 +150,7 @@ struct Lobby {
    * What the producer of the lobby outputs
    */
   virtual_display::DisplayMode display_mode = {};
+  bool hdr = false;
 
   /**
    * A list of all currently connected sessions by their session_id
@@ -177,7 +187,9 @@ struct VideoSettings {
   int refresh_rate;
   std::string wayland_render_node;
   std::string runner_render_node;
-  std::string video_producer_buffer_caps;
+  // A lobby create request without these gets the server's, one with hdr always does
+  std::optional<std::string> video_producer_buffer_caps = std::nullopt;
+  std::optional<bool> hdr = std::nullopt;
 };
 
 struct AudioSettings {
@@ -408,6 +420,7 @@ struct SwitchStreamProducerEvents {
    * The source ID of the interpipe that will be used to produce the stream.
    */
   std::string interpipe_src_id;
+  bool hdr = false;
 };
 
 struct SaveClipEvent {
@@ -618,6 +631,9 @@ struct StreamSession {
   std::shared_ptr<immer::atom<std::string>> producer_id = std::make_shared<immer::atom<std::string>>("");
 
   SessionTransport transport = SessionTransport::MOONLIGHT;
+
+  // Of the session's own video producer, fixed when it starts
+  bool hdr = false;
 };
 
 } // namespace wolf::core::events

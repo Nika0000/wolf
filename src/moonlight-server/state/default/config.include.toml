@@ -2,7 +2,7 @@ R"for_c++_include(
 # The name that will be displayed in Moonlight
 hostname = "Wolf"
 # The version of this config file
-config_version = 6
+config_version = 8
 # A list of paired clients that will be allowed to stream
 paired_clients = []
 
@@ -73,7 +73,7 @@ start_virtual_compositor = true
 [profiles.apps.runner]
 type = "docker"
 name = "WolfFirefox"
-image = "ghcr.io/games-on-whales/firefox:fedora"
+image = "ghcr.io/games-on-whales/firefox:edge"
 mounts = []
 env = [
   "RUN_SWAY=1",
@@ -102,7 +102,7 @@ start_virtual_compositor = true
 [profiles.apps.runner]
 type = "docker"
 name = "WolfRetroarch"
-image = "ghcr.io/games-on-whales/retroarch:fedora"
+image = "ghcr.io/games-on-whales/retroarch:edge"
 mounts = []
 env = [
   "RUN_SWAY=true",
@@ -130,7 +130,7 @@ start_virtual_compositor = true
 [profiles.apps.runner]
 type = "docker"
 name = "WolfSteam"
-image = "ghcr.io/games-on-whales/steam:fedora"
+image = "ghcr.io/games-on-whales/steam:edge"
 mounts = []
 env = [
   "PROTON_LOG=1",
@@ -161,7 +161,7 @@ start_virtual_compositor = true
 [profiles.apps.runner]
 type = "docker"
 name = "WolfPegasus"
-image = "ghcr.io/games-on-whales/pegasus:fedora"
+image = "ghcr.io/games-on-whales/pegasus:edge"
 mounts = []
 env = [
   "RUN_SWAY=1",
@@ -189,7 +189,7 @@ start_virtual_compositor = true
 [profiles.apps.runner]
 type = "docker"
 name = "WolfLutris"
-image = "ghcr.io/games-on-whales/lutris:fedora"
+image = "ghcr.io/games-on-whales/lutris:edge"
 mounts = ["lutris:/var/lutris/:rw"]
 env = [
   "RUN_SWAY=1",
@@ -201,7 +201,9 @@ base_create_json = """
 {
   "HostConfig": {
     "IpcMode": "host",
-    "CapAdd": ["NET_RAW", "MKNOD", "NET_ADMIN", "SYS_ADMIN", "SYS_NICE"],
+    "CapAdd": ["SYS_ADMIN", "SYS_NICE", "SYS_PTRACE", "NET_RAW", "MKNOD", "NET_ADMIN"],
+    "SecurityOpt": ["seccomp=unconfined", "apparmor=unconfined"],
+    "Ulimits": [{"Name":"nofile", "Hard":524288, "Soft":524288}],
     "Privileged": false,
     "DeviceCgroupRules": ["c 13:* rmw", "c 244:* rmw"]
   }
@@ -217,7 +219,7 @@ start_virtual_compositor = true
 [profiles.apps.runner]
 type = "docker"
 name = "Prismlauncher"
-image = "ghcr.io/games-on-whales/prismlauncher:fedora"
+image = "ghcr.io/games-on-whales/prismlauncher:edge"
 mounts = []
 env = [
   "RUN_SWAY=1",
@@ -244,7 +246,7 @@ icon_png_path = "https://games-on-whales.github.io/wildlife/apps/xfce/assets/ico
 [profiles.apps.runner]
 type = 'docker'
 name = 'WolfXFCE'
-image = 'ghcr.io/games-on-whales/xfce:fedora'
+image = 'ghcr.io/games-on-whales/xfce:edge'
 env = ['GOW_REQUIRED_DEVICES=/dev/input/* /dev/dri/* /dev/nvidia*']
 devices = []
 mounts = []
@@ -269,7 +271,7 @@ icon_png_path = "https://games-on-whales.github.io/wildlife/apps/es-de/assets/ic
 [profiles.apps.runner]
 type = "docker"
 name = "WolfES-DE"
-image = "ghcr.io/games-on-whales/es-de:fedora"
+image = "ghcr.io/games-on-whales/es-de:edge"
 mounts = []
 env = [
   "RUN_SWAY=1",
@@ -297,7 +299,7 @@ icon_png_path = "https://games-on-whales.github.io/wildlife/apps/kodi/assets/ico
 [profiles.apps.runner]
 type = 'docker'
 name = 'WolfKodi'
-image = 'ghcr.io/games-on-whales/kodi:fedora'
+image = 'ghcr.io/games-on-whales/kodi:edge'
 env = [
   'RUN_SWAY=true',
   'GOW_REQUIRED_DEVICES=/dev/input/* /dev/dri/* /dev/nvidia*',
@@ -326,10 +328,17 @@ base_create_json = """
 
 default_source = 'interpipesrc name=interpipesrc_{session_id}_video listen-to={producer_id}_video is-live=true stream-sync=restart-ts max-bytes=0 max-buffers=1 leaky-type=downstream'
 default_sink = """
+queue ! \
 rtpmoonlightpay_video name=moonlight_pay \
 payload_size={payload_size} fec_percentage={fec_percentage} min_required_fec_packets={min_required_fec_packets} !
-appsink sync=false name=wolf_udp_sink
+appsink sync=false max-buffers=1 drop=true name=wolf_udp_sink
 """
+
+# Stream HDR10 (HEVC Main10, also AV1 with the Vulkan and VA-API encoders) to the clients that ask for it. Needs an AMD, Intel or NVIDIA GPU that can encode it,
+# Wolf logs at startup why HDR is not available
+hdr = false
+# Peak brightness in nits of the virtual HDR display and of the metadata sent to clients
+# hdr_max_luminance = 1000
 
 ######################
 # Default settings for the main encoders
@@ -372,15 +381,50 @@ vapostproc add-borders=true !
 video/x-raw(memory:VAMemory), format=NV12, width={width}, height={height}, pixel-aspect-ratio=1/1\
 """
 
+# HDR params must not set colorimetry, it follows the producer
+video_params_hdr = """
+vapostproc add-borders=true !
+video/x-raw(memory:VAMemory), format=P010_10LE, width={width}, height={height}, pixel-aspect-ratio=1/1\
+"""
+
+[gstreamer.video.defaults.vulkan]
+# The Vulkan encoders have no non-zero-copy path: waylanddisplaysrc (vulkan=true) does
+# the RGBA to NV12 conversion, so the encoder is linked directly. vulkanscale resizes
+# the frame on the GPU when it doesn't match the client's resolution (co-op clients can
+# join a lobby at a different size); a frame already at the output size passes through
+# with no GPU work.
+video_params_zero_copy = """
+vulkanscale !
+video/x-raw(memory:VulkanImage), format=NV12, width={width}, height={height}, pixel-aspect-ratio=1/1\
+"""
+video_params_hdr = """
+vulkanscale !
+video/x-raw(memory:VulkanImage), format=P010_10LE, width={width}, height={height}, pixel-aspect-ratio=1/1\
+"""
+
 ######################
 # HEVC encoders
 # Order here matters: Wolf will try them in order and pick the first one that's not failing
 ###
 [[gstreamer.video.hevc_encoders]]
+plugin_name = "vulkan"
+check_elements = ["vulkanh265enc", "vulkanscale"]
+encoder_pipeline = """
+vulkanh265enc aud=false b-frames=0 num-ref-frames=1 rate-control=cbr bitrate={bitrate} min-qp=20 idr-period=1024 !
+h265parse !
+video/x-h265, profile=main, stream-format=byte-stream\
+"""
+encoder_pipeline_hdr = """
+vulkanh265enc aud=false b-frames=0 num-ref-frames=1 rate-control=cbr bitrate={bitrate} min-qp=20 idr-period=1024 !
+h265parse !
+video/x-h265, profile=main-10, stream-format=byte-stream\
+"""
+
+[[gstreamer.video.hevc_encoders]]
 plugin_name = "nvcodec"
 check_elements = ["nvh265enc", "cudaconvertscale", "cudaupload"]
 encoder_pipeline = """
-nvh265enc gop-size=-1 bitrate={bitrate} aud=false rc-mode=cbr zerolatency=true preset=p1 tune=ultra-low-latency multi-pass=two-pass-quarter !
+nvh265enc gop-size=-1 bitrate={bitrate} vbv-buffer-size={vbv_buffer_size} aud=false rc-mode=cbr zerolatency=true preset=p1 tune=ultra-low-latency multi-pass=two-pass-quarter !
 h265parse !
 video/x-h265, profile=main, stream-format=byte-stream\
 """
@@ -389,9 +433,14 @@ video/x-h265, profile=main, stream-format=byte-stream\
 plugin_name = "va"
 check_elements = ["vah265enc", "vapostproc"]
 encoder_pipeline = """
-vah265enc aud=false b-frames=0 ref-frames=1 num-slices={slices_per_frame} bitrate={bitrate} cpb-size={bitrate} key-int-max=1024 rate-control=cqp target-usage=6 !
+vah265enc aud=false b-frames=0 ref-frames=1 num-slices={slices_per_frame} bitrate={bitrate} cpb-size={vbv_buffer_size} min-qp=20 key-int-max=1024 rate-control=cbr target-usage=6 !
 h265parse !
 video/x-h265, profile=main, stream-format=byte-stream\
+"""
+encoder_pipeline_hdr = """
+vah265enc aud=false b-frames=0 ref-frames=1 num-slices={slices_per_frame} bitrate={bitrate} cpb-size={vbv_buffer_size} min-qp=20 key-int-max=1024 rate-control=cbr target-usage=6 !
+h265parse !
+video/x-h265, profile=main-10, stream-format=byte-stream\
 """
 
 [[gstreamer.video.hevc_encoders]]
@@ -407,9 +456,14 @@ video/x-h265, profile=main, stream-format=byte-stream\
 plugin_name = "va"
 check_elements = ["vah265lpenc", "vapostproc"] # lp: (Low Power)
 encoder_pipeline = """
-vah265lpenc aud=false b-frames=0 ref-frames=1 num-slices={slices_per_frame} bitrate={bitrate} cpb-size={bitrate} key-int-max=1024 rate-control=cqp target-usage=6 !
+vah265lpenc aud=false b-frames=0 ref-frames=1 num-slices={slices_per_frame} bitrate={bitrate} cpb-size={vbv_buffer_size} min-qp=20 key-int-max=1024 rate-control=cbr target-usage=6 !
 h265parse !
 video/x-h265, profile=main, stream-format=byte-stream\
+"""
+encoder_pipeline_hdr = """
+vah265lpenc aud=false b-frames=0 ref-frames=1 num-slices={slices_per_frame} bitrate={bitrate} cpb-size={vbv_buffer_size} min-qp=20 key-int-max=1024 rate-control=cbr target-usage=6 !
+h265parse !
+video/x-h265, profile=main-10, stream-format=byte-stream\
 """
 
 [[gstreamer.video.hevc_encoders]]
@@ -439,10 +493,19 @@ video/x-h265, profile=main, stream-format=byte-stream\
 # Order here matters: Wolf will try them in order and pick the first one that's not failing
 ###
 [[gstreamer.video.h264_encoders]]
+plugin_name = "vulkan"
+check_elements = ["vulkanh264enc", "vulkanscale"]
+encoder_pipeline = """
+vulkanh264enc aud=false b-frames=0 num-ref-frames=1 rate-control=cbr bitrate={bitrate} min-qp=20 idr-period=1024 !
+h264parse !
+video/x-h264, profile=main, stream-format=byte-stream\
+"""
+
+[[gstreamer.video.h264_encoders]]
 plugin_name = "nvcodec"
 check_elements = ["nvh264enc", "cudaconvertscale", "cudaupload"]
 encoder_pipeline = """
-nvh264enc gop-size=-1 bitrate={bitrate} aud=false rc-mode=cbr zerolatency=true preset=p1 tune=ultra-low-latency multi-pass=two-pass-quarter !
+nvh264enc gop-size=-1 bitrate={bitrate} vbv-buffer-size={vbv_buffer_size} aud=false rc-mode=cbr zerolatency=true preset=p1 tune=ultra-low-latency multi-pass=two-pass-quarter !
 h264parse config-interval=-1 !
 video/x-h264, profile=main, stream-format=byte-stream, alignment=au\
 """
@@ -451,7 +514,7 @@ video/x-h264, profile=main, stream-format=byte-stream, alignment=au\
 plugin_name = "va"
 check_elements = ["vah264enc", "vapostproc"]
 encoder_pipeline = """
-vah264enc aud=false b-frames=0 ref-frames=1 num-slices={slices_per_frame} bitrate={bitrate} cpb-size={bitrate} key-int-max=1024 rate-control=cqp target-usage=6 !
+vah264enc aud=false b-frames=0 ref-frames=1 num-slices={slices_per_frame} bitrate={bitrate} cpb-size={vbv_buffer_size} min-qp=20 key-int-max=1024 rate-control=cbr target-usage=6 !
 h264parse config-interval=-1 !
 video/x-h264, profile=main, stream-format=byte-stream, alignment=au\
 """
@@ -460,7 +523,7 @@ video/x-h264, profile=main, stream-format=byte-stream, alignment=au\
 plugin_name = "va"
 check_elements = ["vah264lpenc", "vapostproc"] # lp: (Low Power)
 encoder_pipeline = """
-vah264lpenc aud=false b-frames=0 ref-frames=1 num-slices={slices_per_frame} bitrate={bitrate} cpb-size={bitrate} key-int-max=1024 rate-control=cqp target-usage=6 !
+vah264lpenc aud=false b-frames=0 ref-frames=1 num-slices={slices_per_frame} bitrate={bitrate} cpb-size={vbv_buffer_size} min-qp=20 key-int-max=1024 rate-control=cbr target-usage=6 !
 h264parse config-interval=-1 !
 video/x-h264, profile=main, stream-format=byte-stream, alignment=au\
 """
@@ -489,10 +552,23 @@ video/x-h264, profile=high, stream-format=byte-stream, alignment=au\
 # AV1 encoders
 ###
 [[gstreamer.video.av1_encoders]]
+plugin_name = "vulkan"
+check_elements = ["vulkanav1enc", "vulkanscale"]
+encoder_pipeline = """
+vulkanav1enc rate-control=cbr bitrate={bitrate} min-qp=20 idr-period=1024 num-ref-frames=1 !
+av1parse !
+video/x-av1, stream-format=obu-stream, alignment=frame, profile=main\
+"""
+encoder_pipeline_hdr = """
+vulkanav1enc rate-control=cbr bitrate={bitrate} min-qp=20 idr-period=1024 num-ref-frames=1 !
+av1parse !
+video/x-av1, stream-format=obu-stream, alignment=frame, profile=main\
+"""
+[[gstreamer.video.av1_encoders]]
 plugin_name = "nvcodec"
 check_elements = ["nvav1enc", "cudaconvertscale", "cudaupload"]
 encoder_pipeline = """
-nvav1enc gop-size=-1 bitrate={bitrate} rc-mode=cbr zerolatency=true preset=p1 tune=ultra-low-latency multi-pass=two-pass-quarter !
+nvav1enc gop-size=-1 bitrate={bitrate} vbv-buffer-size={vbv_buffer_size} rc-mode=cbr zerolatency=true preset=p1 tune=ultra-low-latency multi-pass=two-pass-quarter !
 av1parse !
 video/x-av1, stream-format=obu-stream, alignment=frame, profile=main\
 """
@@ -501,7 +577,12 @@ video/x-av1, stream-format=obu-stream, alignment=frame, profile=main\
 plugin_name = "va"
 check_elements = ["vaav1enc", "vapostproc"]
 encoder_pipeline = """
-vaav1enc ref-frames=1 bitrate={bitrate} cpb-size={bitrate} key-int-max=1024 rate-control=cqp target-usage=6 !
+vaav1enc ref-frames=1 bitrate={bitrate} cpb-size={vbv_buffer_size} key-int-max=1024 rate-control=cbr min-qp=20 target-usage=6 !
+av1parse !
+video/x-av1, stream-format=obu-stream, alignment=frame, profile=main\
+"""
+encoder_pipeline_hdr = """
+vaav1enc ref-frames=1 bitrate={bitrate} cpb-size={vbv_buffer_size} key-int-max=1024 rate-control=cbr min-qp=20 target-usage=6 !
 av1parse !
 video/x-av1, stream-format=obu-stream, alignment=frame, profile=main\
 """
@@ -510,7 +591,12 @@ video/x-av1, stream-format=obu-stream, alignment=frame, profile=main\
 plugin_name = "va"
 check_elements = ["vaav1lpenc", "vapostproc"] # LP = Low Power
 encoder_pipeline = """
-vaav1lpenc ref-frames=1 bitrate={bitrate} cpb-size={bitrate} key-int-max=1024 rate-control=cqp target-usage=6 !
+vaav1lpenc ref-frames=1 bitrate={bitrate} cpb-size={vbv_buffer_size} key-int-max=1024 rate-control=cbr min-qp=20 target-usage=6 !
+av1parse !
+video/x-av1, stream-format=obu-stream, alignment=frame, profile=main\
+"""
+encoder_pipeline_hdr = """
+vaav1lpenc ref-frames=1 bitrate={bitrate} cpb-size={vbv_buffer_size} key-int-max=1024 rate-control=cbr min-qp=20 target-usage=6 !
 av1parse !
 video/x-av1, stream-format=obu-stream, alignment=frame, profile=main\
 """
@@ -561,6 +647,7 @@ audio-type=restricted-lowdelay max-payload-size=1400\
 """
 
 default_sink = """
+queue ! \
 rtpmoonlightpay_audio name=moonlight_pay packet_duration={packet_duration} encrypt={encrypt} \
 aes_key="{aes_key}" aes_iv="{aes_iv}" !
 appsink name=wolf_udp_sink\
