@@ -615,7 +615,8 @@ void UnixSocketServer::endpoint_StreamSessionSaveClip(const HTTPRequest &req, st
   } else if (auto lobby = state::get_lobby_by_connected_session(state_->app_state->lobbies->load(), session_id);
              // In a lobby it's the recorder of the lobby that answers, whichever app brought it
              lobby ? !lobby->clip_recorder_started->load()
-                   : session->app->h264_clip_gst_pipeline.empty() || !session->app->start_virtual_compositor) {
+                   : session->hdr || session->app->h264_clip_gst_pipeline.empty() ||
+                         !session->app->start_virtual_compositor) {
     logs::log(logs::warning, "[API] No clip is recorded for session: {}", session_id);
     send_http(socket, 500, rfl::json::write(GenericErrorResponse{.error = "No clip is recorded for this session"}));
   } else {

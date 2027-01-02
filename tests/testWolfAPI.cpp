@@ -487,6 +487,25 @@ TEST_CASE("Sessions APIs", "[API]") {
   REQUIRE(response);
   REQUIRE_THAT(response->second, ContainsSubstring("Invalid session_id"));
 
+  // Clips are 8-bit, an HDR session has no recorder
+  auto set_hdr = [&](bool hdr) {
+    auto session = *state::get_session_by_id(running_sessions->load().get(), session_id);
+    session.hdr = hdr;
+    running_sessions->update([&](const immer::vector<events::StreamSession> &sessions) {
+      return state::remove_session(sessions, session).push_back(session);
+    });
+  };
+  set_hdr(true);
+  clipped_session.clear();
+  response = req(curl.get(),
+                 HTTPMethod::POST,
+                 "http://localhost/api/v1/sessions/clip",
+                 rfl::json::write(StreamSessionSaveClipRequest{.session_id = session_id}));
+  REQUIRE(response);
+  REQUIRE_THAT(response->second, ContainsSubstring("No clip is recorded"));
+  REQUIRE(clipped_session.empty());
+  set_hdr(false);
+
   // Test that we can stop a session, the reply is held until its runner container has exited,
   // and the one of the lobby that it leaves empty
   events::Lobby lobby{.id = "lobby",
@@ -655,12 +674,13 @@ TEST_CASE("Lobby relays a device unplug to its runner", "[API]") {
   REQUIRE(relayed_to_lobby == 1);
 }
 
-TEST_CASE("An HDR lobby refuses a session without HDR", "[API]") {
+TEST_CASE("An HDR lobby refuses a session without HDR and records no clips", "[API]") {
   auto event_bus = std::make_shared<events::EventBusType>();
   auto running_sessions = std::make_shared<immer::atom<immer::vector<events::StreamSession>>>();
-  auto config = immer::box<state::Config>(state::load_or_default("config.test.toml", event_bus, running_sessions));
+  auto config = state::load_or_default("config.test.toml", event_bus, running_sessions);
+  config.clip = wolf::config::GstClipCfg{.enabled = true};
   auto app_state = immer::box<state::AppState>(state::AppState{
-      .config = config,
+      .config = {config},
       .pairing_cache = std::make_shared<immer::atom<immer::map<std::string, state::PairCache>>>(),
       .pairing_atom = std::make_shared<immer::atom<immer::map<std::string, immer::box<events::PairSignal>>>>(),
       .event_bus = event_bus,
@@ -675,10 +695,10 @@ TEST_CASE("An HDR lobby refuses a session without HDR", "[API]") {
                       .hdr = true};
   app_state->lobbies->update([&](const immer::vector<events::Lobby> &lobbies) { return lobbies.push_back(lobby); });
 
-  const auto app = state::get_moonlight_profile(config).value()->apps->load()->at(0);
+  auto app = std::make_shared<events::App>(*state::get_moonlight_profile(config).value()->apps->load()->at(0));
+  app->h264_clip_gst_pipeline = "fakesink";
   running_sessions->update([app](const immer::vector<events::StreamSession> &sessions) {
-    return sessions.push_back(
-        events::StreamSession{.app = std::make_shared<events::App>(*app), .session_id = "1234", .client_id = 1234});
+    return sessions.push_back(events::StreamSession{.app = app, .session_id = "1234", .client_id = 1234});
   });
 
   auto lobbies_handlers = sessions::setup_lobbies_handlers(app_state, api_runtime_dir(), {});
@@ -688,6 +708,16 @@ TEST_CASE("An HDR lobby refuses a session without HDR", "[API]") {
   REQUIRE_THAT(join.error_message.get()->get_future().get(),
                Equals("This lobby is in HDR: enable HDR in Moonlight to join it"));
   REQUIRE(lobby.connected_sessions->load()->empty());
+
+  running_sessions->update([app](const immer::vector<events::StreamSession> &) {
+    return immer::vector<events::StreamSession>{
+        events::StreamSession{.app = app, .session_id = "1234", .client_id = 1234, .hdr = true}};
+  });
+  auto hdr_join = events::JoinLobbyEvent{.lobby_id = "hdr-lobby", .moonlight_session_id = "1234"};
+  event_bus->fire_event(immer::box<events::JoinLobbyEvent>(hdr_join));
+
+  REQUIRE(hdr_join.error_message.get()->get_future().get().empty());
+  REQUIRE_FALSE(lobby.clip_recorder_started->load());
 }
 
 TEST_CASE("Lobbies APIs", "[API]") {
