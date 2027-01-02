@@ -96,8 +96,7 @@ struct App {
   std::string h264_clip_gst_pipeline = "";
   std::string opus_clip_gst_pipeline = "";
 
-  /* Empty unless available: the producer caps of apps that can render HDR, and the HEVC Main10 pipelines that every
-   * app needs, since Moonlight asks for 10-bit whatever the app */
+  // Empty unless HDR is available. Every app gets the pipelines, Moonlight asks for 10-bit whatever the app
   std::string hdr_producer_buffer_caps = "";
   std::string hevc_hdr_gst_pipeline = "";
   std::string hevc_hdr_webrtc_gst_pipeline = "";
@@ -147,9 +146,6 @@ struct Lobby {
    * What the producer of the lobby outputs
    */
   virtual_display::DisplayMode display_mode = {};
-  /**
-   * Colour mode of that producer
-   */
   bool hdr = false;
 
   /**
@@ -188,7 +184,7 @@ struct VideoSettings {
   std::string wayland_render_node;
   std::string runner_render_node;
   std::string video_producer_buffer_caps;
-  /** HDR10 producer, a lobby create request then gets the server's video_producer_buffer_caps */
+  // A lobby create request with hdr gets the server's video_producer_buffer_caps
   std::optional<bool> hdr = std::nullopt;
 };
 
@@ -420,7 +416,6 @@ struct SwitchStreamProducerEvents {
    * The source ID of the interpipe that will be used to produce the stream.
    */
   std::string interpipe_src_id;
-  /** Colour mode of that producer */
   bool hdr = false;
 };
 
@@ -633,7 +628,7 @@ struct StreamSession {
 
   SessionTransport transport = SessionTransport::MOONLIGHT;
 
-  /** Colour mode of the session's own video producer, fixed when it starts */
+  // Of the session's own video producer, fixed when it starts
   bool hdr = false;
 };
 

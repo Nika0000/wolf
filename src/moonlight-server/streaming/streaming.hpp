@@ -50,6 +50,12 @@ inline void end_pipeline(GstElement *pipeline) {
   gst_element_post_message(pipeline, gst_message_new_eos(GST_OBJECT(pipeline)));
 }
 
+// Force IDR event, see: https://github.com/centricular/gstwebrtc-demos/issues/186
+// https://gstreamer.freedesktop.org/documentation/additional/design/keyframe-force.html?gi-language=c
+inline void force_idr(GstElement *pipeline) {
+  gstreamer::send_message(pipeline, gst_structure_new("GstForceKeyUnit", "all-headers", G_TYPE_BOOLEAN, TRUE, NULL));
+}
+
 void start_video_producer(const std::string &session_id,
                           const std::string &buffer_format,
                           bool hdr,

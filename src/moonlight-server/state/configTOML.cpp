@@ -492,15 +492,16 @@ Config load_or_default(const std::string &source,
     use_zero_copy = false;
   }
 
-  /* The Vulkan encoders only have a zero-copy path in Wolf: waylanddisplaysrc does
-   * the RGBA to NV12 conversion and vulkanscale resizes the frame on the GPU when it
-   * doesn't match the client's resolution, so there is no conversion segment to fall
-   * back to. Without zero copy, drop them so CUDA/VA take over. */
   /* Producers are shared by every codec, so a GPU whose Vulkan encoder can't do Main10 has to use VA for all of them
    * to stream HDR */
   bool hdr_requested = default_gst_video_settings.hdr.value_or(false);
   bool vulkan_lacks_main10 = hdr_requested && (vendor == GPU_VENDOR::INTEL || vendor == GPU_VENDOR::AMD) &&
                              !vulkan_probe::supports_hevc_main10_encode(default_gst_render_node);
+
+  /* The Vulkan encoders only have a zero-copy path in Wolf: waylanddisplaysrc does
+   * the RGBA to NV12 conversion and vulkanscale resizes the frame on the GPU when it
+   * doesn't match the client's resolution, so there is no conversion segment to fall
+   * back to. Without zero copy, drop them so CUDA/VA take over. */
   if (!use_zero_copy || vulkan_lacks_main10) {
     logs::log(logs::info,
               "{}: skipping the Vulkan encoders",
@@ -586,7 +587,7 @@ Config load_or_default(const std::string &source,
       logs::log(logs::debug, "Required DMA formats for {}: {}", va_postproc, required_caps);
       auto gst_caps = required_caps | //
                       ranges::views::remove_if([](const std::string &cap) {
-                        // TODO: HDR isn't supported by Wolf yet (so we remove P010 and AR30 format)
+                        // 8-bit producers, HDR ones get their caps from get_hdr_producer_caps
                         return cap.find("P010") != std::string::npos || cap.find("AR30") != std::string::npos ||
                                // We also remove formats that are padded with spaces since they need escaping
                                cap.find(" ") != std::string::npos;

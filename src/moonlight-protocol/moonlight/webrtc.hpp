@@ -137,7 +137,7 @@ struct CodecAvailability {
   bool h264 = true;
   bool h265 = false;
   bool av1 = false;
-  bool h265_main10 = false; ///< only for offers that ask for HDR
+  bool h265_main10 = false;
 };
 
 /**

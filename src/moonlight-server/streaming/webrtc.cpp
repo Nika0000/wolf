@@ -592,9 +592,7 @@ void start_streaming_webrtc(const std::shared_ptr<Peer> &peer,
         [sess_id = params.session.session_id, gst_pipeline](const immer::box<events::IDRRequestEvent> &ev) {
           if (ev->session_id == sess_id) {
             logs::log(logs::debug, "[GSTREAMER] Forcing IDR");
-            wolf::core::gstreamer::send_message(
-                gst_pipeline.get(),
-                gst_structure_new("GstForceKeyUnit", "all-headers", G_TYPE_BOOLEAN, TRUE, NULL));
+            force_idr(gst_pipeline.get());
           }
         });
 
@@ -627,10 +625,7 @@ void start_streaming_webrtc(const std::shared_ptr<Peer> &peer,
               logs::log(logs::error, "[GSTREAMER] Failed to get {} interpipesrc for {}", kind, sess_id);
             }
           }
-          // The new producer may have another colour space, the browser needs its headers at once
-          wolf::core::gstreamer::send_message(
-              gst_pipeline.get(),
-              gst_structure_new("GstForceKeyUnit", "all-headers", G_TYPE_BOOLEAN, TRUE, NULL));
+          force_idr(gst_pipeline.get());
           if (auto peer = weak.lock()) {
             peer->send_control(moonlight::control::hdr_mode_packet(switch_ev->hdr));
           }

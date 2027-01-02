@@ -264,23 +264,20 @@ setup_lobbies_handlers(const immer::box<state::AppState> &app_state,
                                                .hdr = lobby->hdr}});
 
         // The first to join brings the pipelines, their stream encodes this lobby with the same encoder
-        if (app_state->config->clip && !session->app->h264_clip_gst_pipeline.empty() &&
+        // Clips are 8-bit, an HDR lobby gets none
+        if (app_state->config->clip && !lobby->hdr && !session->app->h264_clip_gst_pipeline.empty() &&
             !lobby->clip_recorder_started->exchange(true)) {
           const auto &state_folder = app_state->host->local_base_state_folder;
-          if (lobby->hdr) {
-            logs::log(logs::info, "[LOBBY] Lobby {} records no clips, they don't support HDR", lobby->id);
-          } else {
-            std::thread(streaming::clip::start_lobby_recorder,
-                        lobby.value(),
-                        session->app,
-                        *app_state->config->clip,
-                        streaming::clip::clips_folder(state_folder,
-                                                      std::filesystem::path(state_folder) / lobby->runner_state_folder),
-                        app_state->event_bus,
-                        app_state->gst_context,
-                        app_state->lobbies)
-                .detach();
-          }
+          std::thread(streaming::clip::start_lobby_recorder,
+                      lobby.value(),
+                      session->app,
+                      *app_state->config->clip,
+                      streaming::clip::clips_folder(state_folder,
+                                                    std::filesystem::path(state_folder) / lobby->runner_state_folder),
+                      app_state->event_bus,
+                      app_state->gst_context,
+                      app_state->lobbies)
+              .detach();
         }
         join_lobby_event->error_message.get()->set_value("");
       }));
