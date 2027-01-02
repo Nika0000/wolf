@@ -101,10 +101,16 @@ setup_lobbies_handlers(const immer::box<state::AppState> &app_state,
           std::shared_ptr<boost::promise<streaming::WaylandDisplayReady>> on_ready =
               std::make_shared<boost::promise<streaming::WaylandDisplayReady>>();
 
-          std::thread([lobby, lobby_settings, ev_bus, on_ready, gst_context = app_state->gst_context]() {
+          std::thread([lobby,
+                       lobby_settings,
+                       ev_bus,
+                       on_ready,
+                       gst_context = app_state->gst_context,
+                       hdr_metadata = app_state->config->hdr_metadata]() {
             streaming::start_video_producer(lobby->id,
                                             lobby_settings->video_settings.video_producer_buffer_caps.value_or(""),
                                             lobby->hdr,
+                                            hdr_metadata,
                                             lobby_settings->video_settings.wayland_render_node,
                                             lobby->display_mode,
                                             gst_context,
@@ -264,8 +270,7 @@ setup_lobbies_handlers(const immer::box<state::AppState> &app_state,
                                                .hdr = lobby->hdr}});
 
         // The first to join brings the pipelines, their stream encodes this lobby with the same encoder
-        // Clips are 8-bit, an HDR lobby gets none
-        if (app_state->config->clip && !lobby->hdr && !session->app->h264_clip_gst_pipeline.empty() &&
+        if (app_state->config->clip && !streaming::clip::video_pipeline(*session->app, lobby->hdr).empty() &&
             !lobby->clip_recorder_started->exchange(true)) {
           const auto &state_folder = app_state->host->local_base_state_folder;
           std::thread(streaming::clip::start_lobby_recorder,

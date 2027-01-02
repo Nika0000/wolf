@@ -138,6 +138,7 @@ struct CodecAvailability {
   bool h265 = false;
   bool av1 = false;
   bool h265_main10 = false;
+  bool av1_10bit = false;
 };
 
 /**
@@ -147,7 +148,7 @@ struct MediaSelection {
   VideoCodec video;
   std::uint8_t video_pt;
   std::uint8_t audio_pt;
-  bool hdr = false; ///< H265 Main10
+  bool hdr = false; ///< 10-bit
 
   bool operator==(const MediaSelection &) const = default;
 };
@@ -156,7 +157,8 @@ struct MediaSelection {
  * Picks the video codec (browser codecs ∩ `available` ∩ `preferred_codec`, falling back to the offered codecs
  * when no preferred one matches; order AV1, H265, H264) and the stereo Opus payload type from an SDP offer.
  * H264 is only accepted with `packetization-mode=1`. With `available.h265_main10` an H265 `profile-id=2` payload is
- * picked first, it is never picked otherwise.
+ * picked first, it is never picked otherwise. AV1 has one payload for 8 and 10 bit, `available.av1_10bit` makes
+ * its selection HDR.
  *
  * @return std::nullopt when no usable video codec or no Opus audio is offered
  */

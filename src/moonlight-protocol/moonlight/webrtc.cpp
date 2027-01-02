@@ -461,9 +461,9 @@ std::optional<MediaSelection> select_media(std::string_view offer_sdp,
     std::uint32_t mask;
     bool hdr;
   };
-  // Main10 goes first, AV1 is only encoded in 8-bit
+  // Main10 goes first
   const Candidate candidates[] = {{VideoCodec::H265, "H265", available.h265_main10, 0x0100 | 0x0200, true},
-                                  {VideoCodec::AV1, "AV1", available.av1, 0x10000 | 0x20000, false},
+                                  {VideoCodec::AV1, "AV1", available.av1, 0x10000 | 0x20000, available.av1_10bit},
                                   {VideoCodec::H265, "H265", available.h265, 0x0100 | 0x0200, false},
                                   {VideoCodec::H264, "H264", available.h264, 0x0001, false}};
 

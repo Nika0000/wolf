@@ -214,7 +214,8 @@ void post_offer(const Response<T> &resp,
                                                {.h264 = true,
                                                 .h265 = state->config->support_hevc,
                                                 .av1 = state->config->support_av1,
-                                                .h265_main10 = offer->hdr && state->config->support_hdr});
+                                                .h265_main10 = offer->hdr && state->config->support_hdr,
+                                                .av1_10bit = offer->hdr && state->config->support_av1_hdr});
   if (!media) {
     return reply<T>(resp, req, settings, StatusCode::client_error_unprocessable_entity, "No usable codec offered");
   }
@@ -228,7 +229,7 @@ void post_offer(const Response<T> &resp,
                     req,
                     settings,
                     StatusCode::client_error_conflict,
-                    "This session is in HDR: resume it with HDR and H265, or quit it");
+                    "This session is in HDR: resume it with HDR and H265 or AV1, or quit it");
   }
 
   // Only one stream per client: older ids stop being reachable

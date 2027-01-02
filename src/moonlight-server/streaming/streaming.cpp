@@ -89,8 +89,7 @@ std::pair<std::string, std::string> get_color_params(immer::box<events::VideoSes
   return std::make_pair(color_range, color_space);
 }
 
-static std::string hdr_source_props() {
-  const auto &hdr = moonlight::control::HDR10_METADATA;
+static std::string hdr_source_props(const moonlight::control::HdrMetadata &hdr) {
   const auto &[red, green, blue] = hdr.display_primaries;
   // stable-color-transport keeps the stream PQ when a game switches between SDR and HDR
   return fmt::format(" hdr=true dynamic-hdr=true stable-color-transport=true"
@@ -112,6 +111,7 @@ static std::string hdr_source_props() {
 void start_video_producer(const std::string &session_id,
                           const std::string &buffer_format,
                           bool hdr,
+                          const moonlight::control::HdrMetadata &hdr_metadata,
                           const std::string &render_node,
                           const wolf::core::virtual_display::DisplayMode &display_mode,
                           std::shared_ptr<immer::atom<gst_video_context::gst_context_ptr>> video_context,
@@ -127,7 +127,7 @@ void start_video_producer(const std::string &session_id,
                               "interpipesink sync=true async=false name={session_id}_video max-buffers=1", //
                               fmt::arg("buffer_format", buffer_format),
                               fmt::arg("vulkan_src_prop", vulkan_src_prop),
-                              fmt::arg("hdr_props", hdr ? hdr_source_props() : ""),
+                              fmt::arg("hdr_props", hdr ? hdr_source_props(hdr_metadata) : ""),
                               fmt::arg("render_node", render_node),
                               fmt::arg("session_id", session_id),
                               fmt::arg("width", display_mode.width),

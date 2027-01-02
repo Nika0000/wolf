@@ -247,6 +247,11 @@ TEST_CASE("WebRTC media selection", "[WEBRTC]") {
     // No Main10 payload in the offer
     REQUIRE(select_media(CHROME_OFFER, 0x0100, hdr) == MediaSelection{VideoCodec::H265, 100, 111});
   }
+  SECTION("AV1 is HDR when it can be encoded in 10-bit") {
+    CodecAvailability hdr{.h264 = true, .h265 = true, .av1 = true, .av1_10bit = true};
+    REQUIRE(select_media(CHROME_OFFER, std::nullopt, hdr) == MediaSelection{VideoCodec::AV1, 99, 111, true});
+    REQUIRE(select_media(CHROME_OFFER, 0x0001, hdr) == MediaSelection{VideoCodec::H264, 98, 111});
+  }
   SECTION("H265 without a profile-id is Main") {
     const auto offer = std::regex_replace(CHROME_OFFER, std::regex(";profile-id=1"), "");
     REQUIRE(select_media(offer, 0x0100, all) == MediaSelection{VideoCodec::H265, 100, 111});

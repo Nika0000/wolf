@@ -2324,6 +2324,17 @@
               }
             ]
           },
+          "av1_hdr_gst_pipeline": {
+            "description": "AV1 10-bit GStreamer pipeline of HDR sessions (optional, will use defaults if not provided)",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "render_node": {
             "description": "Render node (optional, will use defaults if not provided)",
             "anyOf": [

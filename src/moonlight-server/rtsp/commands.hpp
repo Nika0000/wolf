@@ -174,12 +174,8 @@ announce(const RTSP_PACKET &req, const events::StreamSession &session) {
   auto csc = args["x-nv-video[0].encoderCscMode"].value_or(0);
   bool ten_bit = args["x-nv-video[0].dynamicRangeMode"].value_or(0) == 1;
 
-  if (ten_bit && (!video_format_hevc || session.app->hevc_hdr_gst_pipeline.empty())) {
-    logs::log(logs::warning, "[RTSP] No 10-bit pipeline for {}, disable HDR in Moonlight", session.app->base.title);
-    return error_msg(400, "BAD REQUEST", req.seq_number);
-  }
   if (!ten_bit && session.hdr) {
-    logs::log(logs::warning, "[RTSP] Moonlight asked 8-bit for an HDR session, can the client decode HEVC Main10?");
+    logs::log(logs::warning, "[RTSP] Moonlight asked 8-bit for an HDR session, can the client decode 10-bit video?");
     return error_msg(400, "BAD REQUEST", req.seq_number);
   }
 
@@ -192,14 +188,18 @@ announce(const RTSP_PACKET &req, const events::StreamSession &session) {
 
   std::string gst_pipeline;
   if (video_format_av1) {
-    logs::log(logs::debug, "[RTSP] Moonlight requested video format AV1");
-    gst_pipeline = session.app->av1_gst_pipeline;
+    logs::log(logs::debug, "[RTSP] Moonlight requested video format AV1{}", ten_bit ? " 10-bit" : "");
+    gst_pipeline = ten_bit ? session.app->av1_hdr_gst_pipeline : session.app->av1_gst_pipeline;
   } else if (video_format_hevc) {
     logs::log(logs::debug, "[RTSP] Moonlight requested video format HEVC{}", ten_bit ? " Main10" : "");
     gst_pipeline = ten_bit ? session.app->hevc_hdr_gst_pipeline : session.app->hevc_gst_pipeline;
   } else {
     logs::log(logs::debug, "[RTSP] Moonlight requested video format H264");
-    gst_pipeline = session.app->h264_gst_pipeline;
+    gst_pipeline = ten_bit ? "" : session.app->h264_gst_pipeline;
+  }
+  if (ten_bit && gst_pipeline.empty()) {
+    logs::log(logs::warning, "[RTSP] No 10-bit pipeline for {}, disable HDR in Moonlight", session.app->base.title);
+    return error_msg(400, "BAD REQUEST", req.seq_number);
   }
 
   auto audio_channels = args["x-nv-audio.surround.numChannels"].value_or(session.audio_channel_count);

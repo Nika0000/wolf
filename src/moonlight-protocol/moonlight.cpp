@@ -5,6 +5,23 @@ namespace pt = boost::property_tree;
 
 namespace moonlight {
 
+int codec_mode_support(bool support_hevc, bool support_av1, bool support_hdr, bool support_av1_hdr) {
+  int codecs = VIDEO_FORMAT_H264;
+  if (support_hevc) {
+    codecs |= VIDEO_FORMAT_H265;
+  }
+  if (support_av1) {
+    codecs |= VIDEO_FORMAT_AV1_MAIN8;
+  }
+  if (support_hdr) {
+    codecs |= VIDEO_FORMAT_H265_MAIN10;
+  }
+  if (support_av1_hdr) {
+    codecs |= VIDEO_FORMAT_AV1_MAIN10;
+  }
+  return codecs;
+}
+
 XML serverinfo(bool isServerBusy,
                int current_appid,
                int https_port,
@@ -17,7 +34,8 @@ XML serverinfo(bool isServerBusy,
                int pair_status,
                bool support_hevc,
                bool support_av1,
-               bool support_hdr) {
+               bool support_hdr,
+               bool support_av1_hdr) {
   XML resp;
 
   resp.put("root.<xmlattr>.status_code", 200);
@@ -27,21 +45,9 @@ XML serverinfo(bool isServerBusy,
   resp.put("root.GfeVersion", M_GFE_VERSION);
   resp.put("root.uniqueid", uuid);
 
-  int codec_support = VIDEO_FORMAT_H264;
-  int max_luma_pixels = 0;
-  if (support_hevc) {
-    max_luma_pixels = 1869449984;
-    codec_support |= VIDEO_FORMAT_H265;
-  }
-  if (support_av1) {
-    codec_support |= VIDEO_FORMAT_AV1_MAIN8;
-  }
-  if (support_hdr) {
-    codec_support |= VIDEO_FORMAT_H265_MAIN10;
-  }
-
-  resp.put("root.MaxLumaPixelsHEVC", std::to_string(max_luma_pixels));
-  resp.put("root.ServerCodecModeSupport", std::to_string(codec_support));
+  resp.put("root.MaxLumaPixelsHEVC", std::to_string(support_hevc ? 1869449984 : 0));
+  resp.put("root.ServerCodecModeSupport",
+           std::to_string(codec_mode_support(support_hevc, support_av1, support_hdr, support_av1_hdr)));
 
   resp.put("root.HttpsPort", https_port);
   resp.put("root.ExternalPort", http_port);

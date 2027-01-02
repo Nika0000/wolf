@@ -1,3 +1,4 @@
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <filesystem>
@@ -56,6 +57,30 @@ TEST_CASE("Clip recording keeps the last seconds", "[CLIP]") {
   }
 }
 
+TEST_CASE("The thumbnail of an HDR clip is tone mapped", "[CLIP]") {
+  auto tone_map = [](std::uint8_t r, std::uint8_t g, std::uint8_t b) {
+    std::array<std::uint8_t, 4> pixel{r, g, b, 255};
+    streaming::clip::tone_map_pq(pixel);
+    return pixel;
+  };
+  auto grey = [&](int code) { return tone_map(code, code, code)[1]; };
+
+  REQUIRE(grey(0) == 0);
+  // 148 is the PQ code of the 203 nits SDR white
+  REQUIRE(grey(148) > 240);
+  REQUIRE(grey(148) < 255);
+  REQUIRE(grey(255) == 255);
+  for (int code = 1; code < 256; code++) {
+    REQUIRE(grey(code) >= grey(code - 1));
+  }
+
+  // A BT.2020 red is outside of BT.709
+  const auto red = tone_map(148, 0, 0);
+  REQUIRE(red[0] > 240);
+  REQUIRE(red[1] == 0);
+  REQUIRE(red[2] == 0);
+}
+
 TEST_CASE("A state folder with a trailing slash still has its own clips folder", "[CLIP]") {
   REQUIRE(streaming::clip::clips_folder("state", "state/profile/game/") == "state/clips/profile/game");
 }
@@ -101,6 +126,7 @@ static events::App app_with_clips(const std::shared_ptr<events::EventBusType> &e
 struct Mp4Info {
   int tracks;
   gint64 duration;
+  std::string video_type;
 };
 
 static Mp4Info probe_mp4(const std::string &path) {
@@ -113,6 +139,13 @@ static Mp4Info probe_mp4(const std::string &path) {
   auto demux = gst_bin_get_by_name(GST_BIN(pipeline), "demux");
   info.tracks = demux->numsrcpads;
   gst_element_query_duration(pipeline, GST_FORMAT_TIME, &info.duration);
+  if (auto pad = gst_element_get_static_pad(demux, "video_0")) {
+    if (auto caps = gst_pad_get_current_caps(pad)) {
+      info.video_type = gst_structure_get_name(gst_caps_get_structure(caps, 0));
+      gst_caps_unref(caps);
+    }
+    gst_object_unref(pad);
+  }
 
   gst_object_unref(demux);
   gst_element_set_state(pipeline, GST_STATE_NULL);
@@ -171,6 +204,14 @@ static gboolean refuse_once(GstPad *pad, GstObject *parent, GstEvent *event) {
   return refusal.forward(pad, parent, event);
 }
 
+static void skip_without(const char *element) {
+  auto factory = gst_element_factory_find(element);
+  if (!factory) {
+    SKIP("GStreamer element " << element << " is not installed");
+  }
+  gst_object_unref(factory);
+}
+
 static void skip_without_clip_elements() {
   gst_init(nullptr, nullptr);
   for (const auto *element : {"interpipesink",
@@ -185,12 +226,20 @@ static void skip_without_clip_elements() {
                               "qtdemux",
                               "videotestsrc",
                               "audiotestsrc"}) {
-    auto factory = gst_element_factory_find(element);
-    if (!factory) {
-      SKIP("GStreamer element " << element << " is not installed");
-    }
-    gst_object_unref(factory);
+    skip_without(element);
   }
+}
+
+/** The HDR clip pipelines need a GPU, this one encodes HEVC in software */
+static std::string software_hevc(const std::string &h264_pipeline) {
+  const auto encoder = h264_pipeline.find("x264enc");
+  const auto sink = h264_pipeline.find("appsink");
+  REQUIRE(encoder != std::string::npos);
+  REQUIRE(sink != std::string::npos);
+  return h264_pipeline.substr(0, encoder) +
+         "x265enc speed-preset=ultrafast tune=zerolatency ! h265parse ! "
+         "video/x-h265, stream-format=byte-stream, alignment=au ! " +
+         h264_pipeline.substr(sink);
 }
 
 static void sleep_sec(int seconds) {
@@ -216,7 +265,11 @@ public:
   };
 
   /** `replacement` takes the place of `element` in the video pipeline of the recorder of the session */
-  TestWolf(int duration_sec, bool with_audio, const std::string &element = "", const std::string &replacement = "") {
+  TestWolf(int duration_sec,
+           bool with_audio,
+           const std::string &element = "",
+           const std::string &replacement = "",
+           bool hdr = false) {
     producers = start_producers("9002", "video/x-raw,width=640,height=480,framerate=60/1", with_audio);
     lobby_producers = start_producers(lobby.id, "video/x-raw,width=854,height=480,framerate=24/1", with_audio);
 
@@ -229,6 +282,11 @@ public:
       const auto at = app.h264_clip_gst_pipeline.find(element);
       REQUIRE(at != std::string::npos);
       app.h264_clip_gst_pipeline.replace(at, element.size(), replacement);
+    }
+    if (hdr) {
+      session.hdr = true;
+      app.hevc_hdr_clip_gst_pipeline = software_hevc(app.h264_clip_gst_pipeline);
+      app.h264_clip_gst_pipeline.clear();
     }
     session.app = std::make_shared<events::App>(app);
     session.producer_id->store("9002");
@@ -372,6 +430,21 @@ TEST_CASE("Save a clip of a running session", "[CLIP][GSTPlugin]") {
   REQUIRE(clip.info.duration < seconds(5));
   // 480 wide, in the aspect ratio of the stream rather than of the configured size
   REQUIRE(clip.thumbnail == std::pair{480, 360});
+}
+
+TEST_CASE("An HDR session records its clips in HEVC", "[CLIP][GSTPlugin]") {
+  skip_without_clip_elements();
+  skip_without("x265enc");
+  TestWolf wolf(2, true, "", "", true);
+
+  sleep_sec(6);
+
+  // The thumbnail needs an HEVC decoder, not every system has one
+  const auto clip = wolf.save();
+  REQUIRE(clip.info.video_type == "video/x-h265");
+  REQUIRE(clip.info.tracks == 2);
+  REQUIRE(clip.info.duration >= seconds(2));
+  REQUIRE(clip.info.duration < seconds(5));
 }
 
 TEST_CASE("A recorder that fails still answers", "[CLIP][GSTPlugin]") {

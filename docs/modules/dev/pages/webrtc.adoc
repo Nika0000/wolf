@@ -356,8 +356,9 @@ Conversions Wolf must apply:
 [#_hdr]
 === HDR
 
-A 10-bit stream is only negotiated when the offer has `x-moonlight-hdr: 1`, lists H265 `profile-id=2` and the server
-can encode HDR. Otherwise Wolf picks an 8-bit codec, for H265 never the Main10 payload.
+A 10-bit stream is only negotiated when the offer has `x-moonlight-hdr: 1` and the server can encode HDR, with H265
+`profile-id=2` or with AV1, whose payload covers 8 and 10 bit. Otherwise Wolf picks an 8-bit codec, for H265 never the
+Main10 payload.
 
 A session started with a 10-bit stream, of an app that can render HDR, is an HDR session: resuming it without one
 replies `409`.

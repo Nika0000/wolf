@@ -143,6 +143,7 @@ void run_control(int port,
                  const state::SessionsAtoms &running_sessions,
                  const std::shared_ptr<immer::atom<immer::vector<events::Lobby>>> &lobbies,
                  const std::shared_ptr<events::EventBusType> &event_bus,
+                 const HdrMetadata &hdr_metadata,
                  int peers,
                  std::chrono::milliseconds timeout,
                  const std::string &host_ip) {
@@ -174,8 +175,8 @@ void run_control(int port,
       });
 
   auto switch_ev = event_bus->register_handler<immer::box<SwitchStreamProducerEvents>>(
-      [send_to_session](const immer::box<SwitchStreamProducerEvents> &ev) {
-        send_to_session(ev->session_id, hdr_mode_packet(ev->hdr));
+      [send_to_session, hdr_metadata](const immer::box<SwitchStreamProducerEvents> &ev) {
+        send_to_session(ev->session_id, hdr_mode_packet(ev->hdr, hdr_metadata));
       });
 
   while (true) {
@@ -196,7 +197,7 @@ void run_control(int port,
           // Moonlight starts every connection with HDR off
           if (state::is_producer_hdr(*client_session, lobbies->load())) {
             immer::box<std::shared_ptr<ENetPeer>> enet_client = {to_shared_ptr(event.peer)};
-            encrypt_and_send(hdr_mode_packet(true), client_session->aes_key, enet_client);
+            encrypt_and_send(hdr_mode_packet(true, hdr_metadata), client_session->aes_key, enet_client);
           }
           break;
         case ENET_EVENT_TYPE_DISCONNECT:

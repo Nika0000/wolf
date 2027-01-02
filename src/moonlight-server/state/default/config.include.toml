@@ -334,9 +334,11 @@ payload_size={payload_size} fec_percentage={fec_percentage} min_required_fec_pac
 appsink sync=false max-buffers=1 drop=true name=wolf_udp_sink
 """
 
-# Stream HDR10 (HEVC Main10) to the clients that ask for it. Needs an AMD, Intel or NVIDIA GPU that can encode it,
+# Stream HDR10 (HEVC Main10, also AV1 with the Vulkan and VA-API encoders) to the clients that ask for it. Needs an AMD, Intel or NVIDIA GPU that can encode it,
 # Wolf logs at startup why HDR is not available
 hdr = false
+# Peak brightness in nits of the virtual HDR display and of the metadata sent to clients
+# hdr_max_luminance = 1000
 
 ######################
 # Default settings for the main encoders
@@ -557,6 +559,11 @@ vulkanav1enc rate-control=cbr bitrate={bitrate} min-qp=20 idr-period=1024 num-re
 av1parse !
 video/x-av1, stream-format=obu-stream, alignment=frame, profile=main\
 """
+encoder_pipeline_hdr = """
+vulkanav1enc rate-control=cbr bitrate={bitrate} min-qp=20 idr-period=1024 num-ref-frames=1 !
+av1parse !
+video/x-av1, stream-format=obu-stream, alignment=frame, profile=main\
+"""
 [[gstreamer.video.av1_encoders]]
 plugin_name = "nvcodec"
 check_elements = ["nvav1enc", "cudaconvertscale", "cudaupload"]
@@ -574,11 +581,21 @@ vaav1enc ref-frames=1 bitrate={bitrate} cpb-size={vbv_buffer_size} key-int-max=1
 av1parse !
 video/x-av1, stream-format=obu-stream, alignment=frame, profile=main\
 """
+encoder_pipeline_hdr = """
+vaav1enc ref-frames=1 bitrate={bitrate} cpb-size={vbv_buffer_size} key-int-max=1024 rate-control=cbr min-qp=20 target-usage=6 !
+av1parse !
+video/x-av1, stream-format=obu-stream, alignment=frame, profile=main\
+"""
 
 [[gstreamer.video.av1_encoders]]
 plugin_name = "va"
 check_elements = ["vaav1lpenc", "vapostproc"] # LP = Low Power
 encoder_pipeline = """
+vaav1lpenc ref-frames=1 bitrate={bitrate} cpb-size={vbv_buffer_size} key-int-max=1024 rate-control=cbr min-qp=20 target-usage=6 !
+av1parse !
+video/x-av1, stream-format=obu-stream, alignment=frame, profile=main\
+"""
+encoder_pipeline_hdr = """
 vaav1lpenc ref-frames=1 bitrate={bitrate} cpb-size={vbv_buffer_size} key-int-max=1024 rate-control=cbr min-qp=20 target-usage=6 !
 av1parse !
 video/x-av1, stream-format=obu-stream, alignment=frame, profile=main\

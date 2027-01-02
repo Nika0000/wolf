@@ -129,6 +129,9 @@ struct StreamSessionCreateRequest {
       hevc_hdr_gst_pipeline;
   rfl::Description<"AV1 GStreamer pipeline (optional, will use defaults if not provided)", std::optional<std::string>>
       av1_gst_pipeline;
+  rfl::Description<"AV1 10-bit GStreamer pipeline of HDR sessions (optional, will use defaults if not provided)",
+                   std::optional<std::string>>
+      av1_hdr_gst_pipeline;
   rfl::Description<"Render node (optional, will use defaults if not provided)", std::optional<std::string>> render_node;
   rfl::Description<"Opus GStreamer pipeline (optional, will use defaults if not provided)", std::optional<std::string>>
       opus_gst_pipeline;

@@ -272,17 +272,20 @@ TEST_CASE("ANNOUNCE follows the bit depth that Moonlight negotiated", "[RTSP]") 
   auto session = test_init_state()->load()->at(0);
   session.app->hevc_gst_pipeline = "8-bit";
   session.app->hevc_hdr_gst_pipeline = "10-bit";
+  session.app->av1_gst_pipeline = "8-bit AV1";
+  session.app->av1_hdr_gst_pipeline = "10-bit AV1";
   std::string pipeline;
   auto handler = session.event_bus->register_handler<immer::box<events::VideoSession>>(
       [&pipeline](const immer::box<events::VideoSession> &video) { pipeline = video->gst_pipeline; });
-  auto announce = [&session](int dynamic_range_mode) {
+  auto announce = [&session](int dynamic_range_mode, int bit_stream_format = 1) {
     auto request = rtsp::parse(fmt::format("ANNOUNCE streamid=control/13/0 RTSP/1.0\n"
                                            "CSeq: 1\n\n"
                                            "a=x-nv-video[0].clientViewportWd:1920 \n"
                                            "a=x-nv-video[0].clientViewportHt:1080 \n"
                                            "a=x-nv-video[0].maxFPS:60 \n"
-                                           "a=x-nv-vqos[0].bitStreamFormat:1 \n"
+                                           "a=x-nv-vqos[0].bitStreamFormat:{} \n"
                                            "a=x-nv-video[0].dynamicRangeMode:{} \n",
+                                           bit_stream_format,
                                            dynamic_range_mode));
     return rtsp::commands::announce(request.value(), session).response.status_code;
   };
@@ -298,6 +301,18 @@ TEST_CASE("ANNOUNCE follows the bit depth that Moonlight negotiated", "[RTSP]") 
     session.hdr = true;
     REQUIRE(announce(1) == 200);
     REQUIRE(pipeline == "10-bit");
+  }
+
+  SECTION("AV1 has its own pipelines") {
+    REQUIRE(announce(0, 2) == 200);
+    REQUIRE(pipeline == "8-bit AV1");
+    REQUIRE(announce(1, 2) == 200);
+    REQUIRE(pipeline == "10-bit AV1");
+  }
+
+  SECTION("H264 has no 10-bit stream") {
+    REQUIRE(announce(1, 0) == 400);
+    REQUIRE(pipeline.empty());
   }
 
   SECTION("8-bit client on an HDR producer is refused") {

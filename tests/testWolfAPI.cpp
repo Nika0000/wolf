@@ -495,7 +495,7 @@ TEST_CASE("Sessions APIs", "[API]") {
   REQUIRE(response);
   REQUIRE_THAT(response->second, ContainsSubstring("Invalid session_id"));
 
-  // Clips are 8-bit, an HDR session has no recorder
+  // The test server can't produce HDR, its apps have no HDR clip pipeline
   auto set_hdr = [&](bool hdr) {
     auto session = *state::get_session_by_id(running_sessions->load().get(), session_id);
     session.hdr = hdr;
@@ -739,6 +739,16 @@ TEST_CASE("Sessions created through the API in HDR join HDR lobbies", "[API]") {
       "http://localhost/api/v1/sessions/add",
       rfl::json::write(rfl::Reflector<events::StreamSession>::ReflType{.client_ip = "127.0.0.1", .hdr = true}));
   REQUIRE(running_sessions->load()->at(0).app->hevc_hdr_gst_pipeline == "custom");
+
+  // HDR frames only come out of the virtual compositor
+  auto response = req(curl.get(),
+                      HTTPMethod::POST,
+                      "http://localhost/api/v1/sessions/create",
+                      R"({"client_ip":"127.0.0.1","aes_key":"","aes_iv":"","rtsp_fake_ip":"","video_width":1920,)"
+                      R"("video_height":1080,"video_refresh_rate":60,"audio_channel_count":2,"hdr":true,)"
+                      R"("start_virtual_compositor":false,"runner":{"type":"process","run_cmd":"true"}})");
+  REQUIRE(response);
+  REQUIRE_THAT(rfl::json::read<GenericErrorResponse>(response->second).value().error, Equals("HDR is not available"));
 }
 
 TEST_CASE("An HDR lobby refuses a session without HDR and records no clips", "[API]") {

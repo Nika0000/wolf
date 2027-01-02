@@ -90,8 +90,10 @@ struct Config {
   bool support_hevc;
   bool support_av1;
   bool support_hdr;
+  bool support_av1_hdr;
   std::string producer_buffer_caps;
   std::string hdr_producer_buffer_caps;
+  moonlight::control::HdrMetadata hdr_metadata;
 
   /* Only set when clips are enabled */
   std::optional<wolf::config::GstClipCfg> clip;

@@ -100,6 +100,10 @@ struct App {
   std::string hdr_producer_buffer_caps = "";
   std::string hevc_hdr_gst_pipeline = "";
   std::string hevc_hdr_webrtc_gst_pipeline = "";
+  std::string hevc_hdr_clip_gst_pipeline = "";
+  // Also empty when the GPU or the encoder can't do AV1 in 10 bit
+  std::string av1_hdr_gst_pipeline = "";
+  std::string av1_hdr_webrtc_gst_pipeline = "";
 };
 
 struct Profile {

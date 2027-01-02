@@ -14,8 +14,10 @@ static std::string to_string(const ControlEncryptedPacket &packet) {
 }
 
 TEST_CASE("HDR mode packet", "CONTROL") {
-  REQUIRE(crypto::str_to_hex(hdr_mode_packet(true)) ==
+  REQUIRE(crypto::str_to_hex(hdr_mode_packet(true, HDR10_METADATA)) ==
           "0E011B0001488A08393421AA9B9619FC08133D4240E8030100E80390019001");
+  // A dim display caps the full frame luminance too
+  REQUIRE(hdr10_metadata(300).max_full_frame_luminance == 300);
 }
 
 TEST_CASE("Control AES Encryption", "CONTROL") {
@@ -163,7 +165,9 @@ TEST_CASE("HDR mode on connect follows the producer of the session", "CONTROL") 
                                                  .multi_user = true,
                                                  .stop_when_everyone_leaves = false}});
   auto event_bus = std::make_shared<events::EventBusType>();
-  std::thread([sessions, lobbies, event_bus]() { control::run_control(port, sessions, lobbies, event_bus); }).detach();
+  std::thread([sessions, lobbies, event_bus]() {
+    control::run_control(port, sessions, lobbies, event_bus, HDR10_METADATA);
+  }).detach();
 
   // What the server sends right after the client connects, empty when it sends nothing
   auto received_on_connect = [&]() {
@@ -196,5 +200,5 @@ TEST_CASE("HDR mode on connect follows the producer of the session", "CONTROL") 
   REQUIRE(received_on_connect().empty());
 
   session.producer_id->store(session.session_id);
-  REQUIRE(received_on_connect() == hdr_mode_packet(true));
+  REQUIRE(received_on_connect() == hdr_mode_packet(true, HDR10_METADATA));
 }

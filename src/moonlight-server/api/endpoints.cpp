@@ -27,6 +27,32 @@ static void after_containers_exit(const immer::box<state::AppState> &app_state,
   }).detach();
 }
 
+/* The API only describes the Moonlight pipelines, the browser, clip and HDR ones of `app` are the server's */
+static void add_server_pipelines(events::App &app, const state::Config &config) {
+  auto moonlight_profile = state::get_moonlight_profile(config);
+  if (!moonlight_profile) {
+    return;
+  }
+  immer::vector<immer::box<events::App>> apps = moonlight_profile.value()->apps->load();
+  if (apps.empty()) {
+    return;
+  }
+
+  const events::App &sample = apps.front();
+  app.h264_webrtc_gst_pipeline = sample.h264_webrtc_gst_pipeline;
+  app.hevc_webrtc_gst_pipeline = sample.hevc_webrtc_gst_pipeline;
+  app.av1_webrtc_gst_pipeline = sample.av1_webrtc_gst_pipeline;
+  app.opus_webrtc_gst_pipeline = sample.opus_webrtc_gst_pipeline;
+  app.h264_clip_gst_pipeline = sample.h264_clip_gst_pipeline;
+  app.opus_clip_gst_pipeline = sample.opus_clip_gst_pipeline;
+  app.hdr_producer_buffer_caps = app.start_virtual_compositor ? config.hdr_producer_buffer_caps : "";
+  app.hevc_hdr_gst_pipeline = sample.hevc_hdr_gst_pipeline;
+  app.hevc_hdr_webrtc_gst_pipeline = sample.hevc_hdr_webrtc_gst_pipeline;
+  app.hevc_hdr_clip_gst_pipeline = sample.hevc_hdr_clip_gst_pipeline;
+  app.av1_hdr_gst_pipeline = sample.av1_hdr_gst_pipeline;
+  app.av1_hdr_webrtc_gst_pipeline = sample.av1_hdr_webrtc_gst_pipeline;
+}
+
 void UnixSocketServer::endpoint_Events(const HTTPRequest &req, std::shared_ptr<UnixSocket> socket) {
   // curl -N --unix-socket /tmp/wolf.sock http://localhost/api/v1/events
   state_->sockets.push_back(socket);
@@ -126,9 +152,9 @@ void UnixSocketServer::endpoint_AddApp(const HTTPRequest &req, std::shared_ptr<U
         profiles | //
             ranges::views::transform([app = app.value(), this](const immer::box<events::Profile> &profile) {
               if (profile->id == events::MOONLIGHT_PROFILE_ID) {
-                profile->apps->update([app, this](auto &apps) {
-                  return apps.push_back(rfl::Reflector<events::App>::to(app, this->state_->app_state->event_bus));
-                });
+                auto added = rfl::Reflector<events::App>::to(app, this->state_->app_state->event_bus);
+                add_server_pipelines(added, this->state_->app_state->config);
+                profile->apps->update([added](auto &apps) { return apps.push_back(added); });
               }
               return profile;
             }) |
@@ -229,18 +255,9 @@ void UnixSocketServer::endpoint_ServerInfo(const HTTPRequest &req, std::shared_p
   res.app_version = moonlight::M_VERSION;
   res.gfe_version = moonlight::M_GFE_VERSION;
 
-  int codec_support = moonlight::VIDEO_FORMAT_H264;
-  int max_luma_pixels = 0;
-  if (cfg->support_hevc) {
-    max_luma_pixels = 1869449984;
-    codec_support |= moonlight::VIDEO_FORMAT_H265;
-  }
-  if (cfg->support_av1) {
-    codec_support |= moonlight::VIDEO_FORMAT_AV1_MAIN8;
-  }
-
-  res.max_luma_pixels = max_luma_pixels;
-  res.codec_mode_support = codec_support;
+  res.max_luma_pixels = cfg->support_hevc ? 1869449984 : 0;
+  res.codec_mode_support =
+      moonlight::codec_mode_support(cfg->support_hevc, cfg->support_av1, cfg->support_hdr, cfg->support_av1_hdr);
 
   res.rtsp_port = state::get_port(state::RTSP_SETUP_PORT);
 
@@ -266,13 +283,6 @@ void UnixSocketServer::endpoint_StreamSessionCreate(const HTTPRequest &req, std:
   }
 
   auto ss = session_req.value();
-  auto hdr = ss.hdr.get().value_or(false);
-  if (hdr && !this->state_->app_state->config->support_hdr) {
-    logs::log(logs::warning, "[API] HDR session requested but HDR is not available");
-    send_http(socket, 500, rfl::json::write(GenericErrorResponse{.error = "HDR is not available"}));
-    return;
-  }
-
   // Get defaults from moonlight profile if available
   auto moonlight_profile = state::get_moonlight_profile(this->state_->app_state->config);
   immer::vector<immer::box<events::App>> apps = moonlight_profile.value()->apps->load();
@@ -289,7 +299,7 @@ void UnixSocketServer::endpoint_StreamSessionCreate(const HTTPRequest &req, std:
   auto runner = state::get_runner(ss.runner.value(), this->state_->app_state->event_bus);
 
   // Create the app from user-provided configuration (not from moonlight profiles)
-  immer::box<events::App> app = events::App{
+  auto app = events::App{
       .base = {.title = "user-created", .id = state::gen_uuid(), .support_hdr = false, .icon_png_path = ""},
 
       .video_producer_buffer_caps = ss.video_producer_buffer_caps.get().value_or(default_video_buffer_caps),
@@ -303,17 +313,17 @@ void UnixSocketServer::endpoint_StreamSessionCreate(const HTTPRequest &req, std:
       .start_virtual_compositor = ss.start_virtual_compositor.get().value_or(true),
       .start_audio_server = ss.start_audio_server.get().value_or(true),
 
-      .runner = runner,
+      .runner = runner};
+  add_server_pipelines(app, this->state_->app_state->config);
+  app.hevc_hdr_gst_pipeline = ss.hevc_hdr_gst_pipeline.get().value_or(app.hevc_hdr_gst_pipeline);
+  app.av1_hdr_gst_pipeline = ss.av1_hdr_gst_pipeline.get().value_or(app.av1_hdr_gst_pipeline);
 
-      .h264_webrtc_gst_pipeline = sample_app->h264_webrtc_gst_pipeline,
-      .hevc_webrtc_gst_pipeline = sample_app->hevc_webrtc_gst_pipeline,
-      .av1_webrtc_gst_pipeline = sample_app->av1_webrtc_gst_pipeline,
-      .opus_webrtc_gst_pipeline = sample_app->opus_webrtc_gst_pipeline,
-      .h264_clip_gst_pipeline = sample_app->h264_clip_gst_pipeline,
-      .opus_clip_gst_pipeline = sample_app->opus_clip_gst_pipeline,
-      .hdr_producer_buffer_caps = this->state_->app_state->config->hdr_producer_buffer_caps,
-      .hevc_hdr_gst_pipeline = ss.hevc_hdr_gst_pipeline.get().value_or(sample_app->hevc_hdr_gst_pipeline),
-      .hevc_hdr_webrtc_gst_pipeline = sample_app->hevc_hdr_webrtc_gst_pipeline};
+  auto hdr = ss.hdr.get().value_or(false);
+  if (hdr && app.hdr_producer_buffer_caps.empty()) {
+    logs::log(logs::warning, "[API] HDR session requested but HDR is not available");
+    send_http(socket, 500, rfl::json::write(GenericErrorResponse{.error = "HDR is not available"}));
+    return;
+  }
 
   auto transport_name = ss.transport.get().value_or("moonlight");
   if (transport_name != "moonlight" && transport_name != "webrtc") {
@@ -356,7 +366,7 @@ void UnixSocketServer::endpoint_StreamSessionCreate(const HTTPRequest &req, std:
   // Create the stream session
   auto new_session = state::create_stream_session(
       state_->app_state,
-      *app,
+      app,
       choosen_client,
       moonlight::DisplayMode{.width = ss.video_width.value(),
                              .height = ss.video_height.value(),
@@ -410,7 +420,7 @@ void UnixSocketServer::endpoint_StreamSessionAdd(const HTTPRequest &req, std::sh
       }
       immer::vector<immer::box<events::App>> apps = moonlight_profile.value()->apps->load();
       immer::box<events::App> sample_app = apps.front();
-      choosen_app = events::App{
+      auto dummy_app = events::App{
           .base = {.title = "dummy", .id = state::gen_uuid(), .support_hdr = false, .icon_png_path = ""},
 
           .video_producer_buffer_caps = sample_app->video_producer_buffer_caps,
@@ -425,17 +435,9 @@ void UnixSocketServer::endpoint_StreamSessionAdd(const HTTPRequest &req, std::sh
           .start_audio_server = ss.start_audio_server.value_or(true),
 
           .runner = std::make_shared<process::RunProcess>(state_->app_state->event_bus,
-                                                          "sh -c \"while :; do echo 'running...'; sleep 10; done\""),
-
-          .h264_webrtc_gst_pipeline = sample_app->h264_webrtc_gst_pipeline,
-          .hevc_webrtc_gst_pipeline = sample_app->hevc_webrtc_gst_pipeline,
-          .av1_webrtc_gst_pipeline = sample_app->av1_webrtc_gst_pipeline,
-          .opus_webrtc_gst_pipeline = sample_app->opus_webrtc_gst_pipeline,
-          .h264_clip_gst_pipeline = sample_app->h264_clip_gst_pipeline,
-          .opus_clip_gst_pipeline = sample_app->opus_clip_gst_pipeline,
-          .hdr_producer_buffer_caps = state_->app_state->config->hdr_producer_buffer_caps,
-          .hevc_hdr_gst_pipeline = sample_app->hevc_hdr_gst_pipeline,
-          .hevc_hdr_webrtc_gst_pipeline = sample_app->hevc_hdr_webrtc_gst_pipeline};
+                                                          "sh -c \"while :; do echo 'running...'; sleep 10; done\"")};
+      add_server_pipelines(dummy_app, this->state_->app_state->config);
+      choosen_app = dummy_app;
     }
 
     // Empty for a server or an app that can't do HDR
@@ -632,7 +634,7 @@ void UnixSocketServer::endpoint_StreamSessionSaveClip(const HTTPRequest &req, st
   } else if (auto lobby = state::get_lobby_by_connected_session(state_->app_state->lobbies->load(), session_id);
              // In a lobby it's the recorder of the lobby that answers, whichever app brought it
              lobby ? !lobby->clip_recorder_started->load()
-                   : session->hdr || session->app->h264_clip_gst_pipeline.empty() ||
+                   : streaming::clip::video_pipeline(*session->app, session->hdr).empty() ||
                          !session->app->start_virtual_compositor) {
     logs::log(logs::warning, "[API] No clip is recorded for session: {}", session_id);
     send_http(socket, 500, rfl::json::write(GenericErrorResponse{.error = "No clip is recorded for this session"}));

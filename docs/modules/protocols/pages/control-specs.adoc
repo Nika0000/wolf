@@ -107,7 +107,8 @@ The metadata is `SS_HDR_METADATA` from moonlight-common-c: 13 little-endian 16-b
 * Maximum display luminance in nits, minimum in 1/10000 of a nit
 * Maximum content light level, maximum frame average light level and maximum full frame luminance, in nits
 
-Wolf sends a fixed 1000 nit profile: BT.2020 primaries, D65 white point, MaxCLL 1000, MaxFALL 400.
+Wolf sends BT.2020 primaries, a D65 white point and the luminance of `hdr_max_luminance`, 1000 nit by default, which is
+also the MaxCLL. The MaxFALL is 400, less on a dimmer display.
 
 === Rumble data
 

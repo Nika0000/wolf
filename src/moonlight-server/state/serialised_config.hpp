@@ -63,6 +63,7 @@ struct GstVideoCfg {
   std::string default_sink;
   std::map<std::string, GstEncoderDefault> defaults;
   std::optional<bool> hdr;
+  std::optional<int> hdr_max_luminance;
 
   std::vector<GstEncoder> av1_encoders;
   std::vector<GstEncoder> hevc_encoders;

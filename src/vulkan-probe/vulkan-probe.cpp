@@ -167,8 +167,8 @@ bool supports_video_encode(std::string_view render_node, std::string_view codec)
   return encoder_device_index(std::string{render_node}, std::string{codec}).has_value();
 }
 
-bool supports_hevc_main10_encode(std::string_view render_node) {
-  auto index = encoder_device_index(std::string{render_node}, "h265");
+bool supports_10bit_encode(std::string_view render_node, std::string_view codec) {
+  auto index = encoder_device_index(std::string{render_node}, std::string{codec});
   if (!index) {
     return false;
   }
@@ -182,22 +182,31 @@ bool supports_hevc_main10_encode(std::string_view render_node) {
 
   VkVideoEncodeH265ProfileInfoKHR h265_profile{.sType = VK_STRUCTURE_TYPE_VIDEO_ENCODE_H265_PROFILE_INFO_KHR,
                                                .stdProfileIdc = STD_VIDEO_H265_PROFILE_IDC_MAIN_10};
+  VkVideoEncodeAV1ProfileInfoKHR av1_profile{.sType = VK_STRUCTURE_TYPE_VIDEO_ENCODE_AV1_PROFILE_INFO_KHR,
+                                             .stdProfile = STD_VIDEO_AV1_PROFILE_MAIN};
+  const bool av1 = codec == "av1";
   VkVideoProfileInfoKHR profile{.sType = VK_STRUCTURE_TYPE_VIDEO_PROFILE_INFO_KHR,
-                                .pNext = &h265_profile,
-                                .videoCodecOperation = VK_VIDEO_CODEC_OPERATION_ENCODE_H265_BIT_KHR,
+                                .pNext = av1 ? static_cast<void *>(&av1_profile) : &h265_profile,
+                                .videoCodecOperation = av1 ? VK_VIDEO_CODEC_OPERATION_ENCODE_AV1_BIT_KHR
+                                                           : VK_VIDEO_CODEC_OPERATION_ENCODE_H265_BIT_KHR,
                                 .chromaSubsampling = VK_VIDEO_CHROMA_SUBSAMPLING_420_BIT_KHR,
                                 .lumaBitDepth = VK_VIDEO_COMPONENT_BIT_DEPTH_10_BIT_KHR,
                                 .chromaBitDepth = VK_VIDEO_COMPONENT_BIT_DEPTH_10_BIT_KHR};
   VkVideoEncodeH265CapabilitiesKHR h265_caps{.sType = VK_STRUCTURE_TYPE_VIDEO_ENCODE_H265_CAPABILITIES_KHR};
+  VkVideoEncodeAV1CapabilitiesKHR av1_caps{.sType = VK_STRUCTURE_TYPE_VIDEO_ENCODE_AV1_CAPABILITIES_KHR};
   VkVideoEncodeCapabilitiesKHR encode_caps{.sType = VK_STRUCTURE_TYPE_VIDEO_ENCODE_CAPABILITIES_KHR,
-                                           .pNext = &h265_caps};
+                                           .pNext = av1 ? static_cast<void *>(&av1_caps) : &h265_caps};
   VkVideoCapabilitiesKHR capabilities{.sType = VK_STRUCTURE_TYPE_VIDEO_CAPABILITIES_KHR, .pNext = &encode_caps};
 
   auto *physical = gst_vulkan_physical_device_new(instance, *index);
   bool supported = get_capabilities(physical->device, &profile, &capabilities) == VK_SUCCESS;
   gst_object_unref(physical);
 
-  logs::log(logs::debug, "Vulkan HEVC Main10 encode on {}: {}", render_node, supported ? "supported" : "not supported");
+  logs::log(logs::debug,
+            "Vulkan 10-bit {} encode on {}: {}",
+            codec,
+            render_node,
+            supported ? "supported" : "not supported");
   return supported;
 }
 

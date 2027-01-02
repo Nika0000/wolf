@@ -12,6 +12,7 @@
 #include <gstreamer-1.0/gst/app/gstappsrc.h>
 #include <immer/box.hpp>
 #include <memory>
+#include <moonlight/control.hpp>
 #include <moonlight/fec.hpp>
 
 namespace streaming {
@@ -59,6 +60,7 @@ inline void force_idr(GstElement *pipeline) {
 void start_video_producer(const std::string &session_id,
                           const std::string &buffer_format,
                           bool hdr,
+                          const moonlight::control::HdrMetadata &hdr_metadata,
                           const std::string &render_node,
                           const wolf::core::virtual_display::DisplayMode &display_mode,
                           std::shared_ptr<immer::atom<gst_video_context::gst_context_ptr>> video_context,

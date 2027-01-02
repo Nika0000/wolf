@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <array>
 #include <boost/endian/conversion.hpp>
 #include <core/input.hpp>
@@ -322,14 +323,19 @@ struct HdrMetadata {
 };
 static_assert(sizeof(HdrMetadata) == 26);
 
-/** HDR10: BT.2020 primaries, D65 white point, 1000 nit mastering display */
-static constexpr HdrMetadata HDR10_METADATA = {.display_primaries = {{35400, 14600}, {8500, 39850}, {6550, 2300}},
-                                               .white_point = {15635, 16450},
-                                               .max_display_luminance = 1000,
-                                               .min_display_luminance = 1,
-                                               .max_content_light_level = 1000,
-                                               .max_frame_average_light_level = 400,
-                                               .max_full_frame_luminance = 400};
+/** HDR10: BT.2020 primaries, D65 white point and a mastering display of `peak` nits */
+static constexpr HdrMetadata hdr10_metadata(std::uint16_t peak) {
+  const auto full_frame = std::min<std::uint16_t>(peak, 400);
+  return {.display_primaries = {{35400, 14600}, {8500, 39850}, {6550, 2300}},
+          .white_point = {15635, 16450},
+          .max_display_luminance = peak,
+          .min_display_luminance = 1,
+          .max_content_light_level = peak,
+          .max_frame_average_light_level = full_frame,
+          .max_full_frame_luminance = full_frame};
+}
+
+static constexpr HdrMetadata HDR10_METADATA = hdr10_metadata(1000);
 
 static constexpr int GCM_TAG_SIZE = 16;
 static constexpr int MAX_PAYLOAD_SIZE = 128;
@@ -354,8 +360,8 @@ struct ControlHdrModePacket {
 #pragma pack(pop)
 static_assert(sizeof(ControlHdrModePacket) == 31);
 
-inline std::string hdr_mode_packet(bool hdr) {
-  auto packet = ControlHdrModePacket{.enable = hdr, .metadata = hdr ? HDR10_METADATA : HdrMetadata{}};
+inline std::string hdr_mode_packet(bool hdr, const HdrMetadata &metadata) {
+  auto packet = ControlHdrModePacket{.enable = hdr, .metadata = hdr ? metadata : HdrMetadata{}};
   return {reinterpret_cast<const char *>(&packet), sizeof(packet)};
 }
 

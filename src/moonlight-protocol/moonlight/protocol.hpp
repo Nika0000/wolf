@@ -48,7 +48,11 @@ XML serverinfo(bool isServerBusy,
                int pair_status,
                bool support_hevc,
                bool support_av1,
-               bool support_hdr);
+               bool support_hdr,
+               bool support_av1_hdr);
+
+/** The ServerCodecModeSupport mask of what Wolf can encode */
+int codec_mode_support(bool support_hevc, bool support_av1, bool support_hdr, bool support_av1_hdr);
 
 /**
  * @brief Step 2: PAIR a new client

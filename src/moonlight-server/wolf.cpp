@@ -230,8 +230,9 @@ void run() {
   // Control
   std::thread([sessions = local_state->running_sessions,
                lobbies = local_state->lobbies,
-               ev_bus = local_state->event_bus]() {
-    control::run_control(state::get_port(state::CONTROL_PORT), sessions, lobbies, ev_bus);
+               ev_bus = local_state->event_bus,
+               hdr_metadata = local_state->config->hdr_metadata]() {
+    control::run_control(state::get_port(state::CONTROL_PORT), sessions, lobbies, ev_bus, hdr_metadata);
   }).detach();
 
   // RTP

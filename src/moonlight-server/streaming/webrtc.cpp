@@ -267,7 +267,7 @@ void Peer::Impl::handle_control_open() {
   params.session.event_bus->fire_event(
       immer::box<events::ResumeStreamEvent>(events::ResumeStreamEvent{.session_id = params.session.session_id}));
   if (params.hdr) {
-    send_control(moonlight::control::hdr_mode_packet(true));
+    send_control(moonlight::control::hdr_mode_packet(true, params.hdr_metadata));
   }
 }
 
@@ -606,8 +606,10 @@ void start_streaming_webrtc(const std::shared_ptr<Peer> &peer,
         });
 
     auto switch_producer_handler = event_bus->register_handler<immer::box<events::SwitchStreamProducerEvents>>(
-        [sess_id = params.session.session_id, gst_pipeline, weak = impl.weak_from_this()](
-            const immer::box<events::SwitchStreamProducerEvents> &switch_ev) {
+        [sess_id = params.session.session_id,
+         hdr_metadata = params.hdr_metadata,
+         gst_pipeline,
+         weak = impl.weak_from_this()](const immer::box<events::SwitchStreamProducerEvents> &switch_ev) {
           if (switch_ev->session_id != sess_id) {
             return;
           }
@@ -627,7 +629,7 @@ void start_streaming_webrtc(const std::shared_ptr<Peer> &peer,
           }
           force_idr(gst_pipeline.get());
           if (auto peer = weak.lock()) {
-            peer->send_control(moonlight::control::hdr_mode_packet(switch_ev->hdr));
+            peer->send_control(moonlight::control::hdr_mode_packet(switch_ev->hdr, hdr_metadata));
           }
         });
 

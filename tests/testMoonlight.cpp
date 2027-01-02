@@ -122,12 +122,31 @@ TEST_CASE("Vulkan software bridge for non-compositor apps", "[LocalState]") {
   REQUIRE(software_app->av1_gst_pipeline.empty());
 }
 
+TEST_CASE("HDR settings missing from a config come from the defaults", "[LocalState]") {
+  using wolf::config::GstEncoder;
+  using wolf::config::GstVideoCfg;
+  const GstEncoder va{.plugin_name = "va", .check_elements = {"vah265enc"}};
+  const GstEncoder va_lp{.plugin_name = "va", .check_elements = {"vah265lpenc"}};
+  auto builtin = va;
+  builtin.encoder_pipeline_hdr = "default";
+  auto changed = va;
+  changed.encoder_pipeline_hdr = "changed";
+
+  GstVideoCfg video{.defaults = {{"va", {}}}, .hevc_encoders = {va, va_lp, changed}};
+  state::add_hdr_defaults(video, {.defaults = {{"va", {.video_params_hdr = "params"}}}, .hevc_encoders = {builtin}});
+
+  REQUIRE(video.defaults.at("va").video_params_hdr == "params");
+  REQUIRE(video.hevc_encoders[0].encoder_pipeline_hdr == "default");
+  REQUIRE_FALSE(video.hevc_encoders[1].encoder_pipeline_hdr);
+  REQUIRE(video.hevc_encoders[2].encoder_pipeline_hdr == "changed");
+}
+
 TEST_CASE("HDR is not advertised without an encoder that can do it", "[LocalState]") {
   std::ifstream source("config.test.toml");
   std::string config{std::istreambuf_iterator<char>(source), {}};
   auto section = config.find("[gstreamer.video]");
   REQUIRE(section != std::string::npos);
-  config.insert(config.find('\n', section) + 1, "hdr = true\n");
+  config.insert(config.find('\n', section) + 1, "hdr = true\nhdr_max_luminance = 600\n");
   std::ofstream("config.hdr.test.toml") << config;
 
   auto event_bus = std::make_shared<events::EventBusType>();
@@ -135,6 +154,7 @@ TEST_CASE("HDR is not advertised without an encoder that can do it", "[LocalStat
   auto state = state::load_or_default("config.hdr.test.toml", event_bus, running_sessions);
 
   REQUIRE_FALSE(state.support_hdr);
+  REQUIRE(state.hdr_metadata.max_display_luminance == 600);
   auto moonlight_profile = state::get_moonlight_profile(state);
   REQUIRE(moonlight_profile);
   immer::vector<immer::box<events::App>> apps = moonlight_profile.value()->apps->load();
@@ -330,6 +350,7 @@ TEST_CASE("Mocked serverinfo", "[MoonlightProtocol]") {
                              false,
                              true,
                              false,
+                             false,
                              false);
 
     REQUIRE(xml_to_str(result) ==
@@ -355,7 +376,7 @@ TEST_CASE("Mocked serverinfo", "[MoonlightProtocol]") {
     REQUIRE(result.get<bool>("root.PairStatus") == false);
   }
 
-  SECTION("server_info advertises HEVC Main10 when HDR is available") {
+  SECTION("server_info advertises the 10-bit codecs when HDR is available") {
     auto result = serverinfo(false,
                              0,
                              0,
@@ -367,10 +388,12 @@ TEST_CASE("Mocked serverinfo", "[MoonlightProtocol]") {
                              displayModes,
                              true,
                              true,
-                             false,
+                             true,
+                             true,
                              true);
     REQUIRE(result.get<int>("root.ServerCodecModeSupport") ==
-            (VIDEO_FORMAT_H264 | VIDEO_FORMAT_H265 | VIDEO_FORMAT_H265_MAIN10));
+            (VIDEO_FORMAT_H264 | VIDEO_FORMAT_H265 | VIDEO_FORMAT_H265_MAIN10 | VIDEO_FORMAT_AV1_MAIN8 |
+             VIDEO_FORMAT_AV1_MAIN10));
   }
 
   SECTION("server_info conforms with the expected AV1 response") {
@@ -386,6 +409,7 @@ TEST_CASE("Mocked serverinfo", "[MoonlightProtocol]") {
                              true,
                              false,
                              true,
+                             false,
                              false);
 
     REQUIRE(xml_to_str(result) ==

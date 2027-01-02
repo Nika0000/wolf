@@ -440,6 +440,7 @@ In order to automatically pick up the right encoder at runtime based on the user
 You can read more about gstreamer and custom pipelines in the xref:gstreamer.adoc[] page.
 
 HDR10 streaming is disabled by default, enable it with `hdr = true` under `[gstreamer.video]`, see xref:hdr.adoc[].
+`hdr_max_luminance` is the peak brightness of the HDR display in nits, 1000 when not set.
 
 === Clips
 
@@ -474,8 +475,7 @@ and a lobby's clip can only be saved from inside the lobby.
 Save a clip with `POST /api/v1/sessions/clip` and the body `{"session_id": "..."}`.
 The file is written in the background to `$HOST_APPS_STATE_FOLDER/clips/<app_state_folder>/<app title>/`
 (owned by the user running Wolf), with a JPEG thumbnail next to it.
-A `ClipSavedEvent` on `/api/v1/events` then reports its `clip_id`, which is absent when no clip could be saved. +
-Apps added with `/api/v1/apps/add` are recorded once Wolf has been restarted.
+A `ClipSavedEvent` on `/api/v1/events` then reports its `clip_id`, which is absent when no clip could be saved.
 
 Saved clips are managed through the same API, the id of a clip is its path inside the `clips` folder
 without the extension:

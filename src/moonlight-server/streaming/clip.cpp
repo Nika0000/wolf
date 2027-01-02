@@ -1,10 +1,12 @@
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <fmt/chrono.h>
 #include <gstreamer-1.0/gst/app/gstappsink.h>
 #include <gstreamer-1.0/gst/app/gstappsrc.h>
+#include <gstreamer-1.0/gst/video/video-color.h>
 #include <mutex>
 #include <state/sessions.hpp>
 #include <streaming/clip.hpp>
@@ -23,6 +25,7 @@ struct Recorder {
   /* The session or lobby id, interpipe names the producers after it */
   const std::string id;
   const GstClockTime duration;
+  const bool hdr;
   /* The sessions that get this clip when they ask for one */
   const std::function<bool(const std::string &)> watched_by;
   /* NULL releases the encoder and forgets the clip, PAUSED keeps both */
@@ -209,8 +212,7 @@ static GstPadProbeReturn drop_ahead(GstPad *pad, GstPadProbeInfo *info, gpointer
 }
 
 static gboolean force_keyframe(gpointer video_sink) {
-  gstreamer::send_message(static_cast<GstElement *>(video_sink),
-                          gst_structure_new("GstForceKeyUnit", "all-headers", G_TYPE_BOOLEAN, TRUE, NULL));
+  force_idr(static_cast<GstElement *>(video_sink));
   return G_SOURCE_CONTINUE;
 }
 
@@ -288,6 +290,43 @@ static void feed(GstElement *pipeline, const char *appsrc_name, const immer::fle
   gst_object_unref(appsrc);
 }
 
+void tone_map_pq(std::span<std::uint8_t> rgbx) {
+  // SDR reference white of BT.2408, relative to the 10000 nits of PQ
+  constexpr double WHITE = 203.0 / 10000.0;
+  constexpr double KNEE = 0.8;
+  std::array<double, 256> linear{};
+  for (std::size_t code = 0; code < linear.size(); code++) {
+    linear[code] = gst_video_transfer_function_decode(GST_VIDEO_TRANSFER_SMPTE2084, code / 255.0) / WHITE;
+  }
+  // Highlights roll off towards white instead of clipping
+  const auto encode = [&](double value) {
+    value = std::max(value, 0.0);
+    if (value > KNEE) {
+      value = 1 - (1 - KNEE) * std::exp((KNEE - value) / (1 - KNEE));
+    }
+    return static_cast<std::uint8_t>(
+        std::lround(gst_video_transfer_function_encode(GST_VIDEO_TRANSFER_SRGB, value) * 255));
+  };
+  for (std::size_t i = 0; i + 4 <= rgbx.size(); i += 4) {
+    const auto r = linear[rgbx[i]], g = linear[rgbx[i + 1]], b = linear[rgbx[i + 2]];
+    // BT.2020 to BT.709
+    rgbx[i] = encode(1.6605 * r - 0.5876 * g - 0.0728 * b);
+    rgbx[i + 1] = encode(-0.1246 * r + 1.1329 * g - 0.0083 * b);
+    rgbx[i + 2] = encode(-0.0182 * r - 0.1006 * g + 1.1187 * b);
+  }
+}
+
+static GstPadProbeReturn tone_map_buffer(GstPad *, GstPadProbeInfo *info, gpointer) {
+  auto buffer = gst_buffer_make_writable(GST_PAD_PROBE_INFO_BUFFER(info));
+  GST_PAD_PROBE_INFO_DATA(info) = buffer;
+  GstMapInfo map;
+  if (gst_buffer_map(buffer, &map, GST_MAP_READWRITE)) {
+    tone_map_pq({map.data, map.size});
+    gst_buffer_unmap(buffer, &map);
+  }
+  return GST_PAD_PROBE_OK;
+}
+
 /**
  * Feeds the samples to the "video" and "audio" appsrc of `description` until its filesink "file" is done with them.
  * Nothing is left behind on failure.
@@ -307,6 +346,13 @@ static bool write_file(const std::string &description,
   auto file = gst_bin_get_by_name(GST_BIN(pipeline), "file");
   g_object_set(file, "location", path.c_str(), nullptr);
   gst_object_unref(file);
+
+  if (auto tonemap = gst_bin_get_by_name(GST_BIN(pipeline), "tonemap")) {
+    auto pad = gst_element_get_static_pad(tonemap, "src");
+    gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, tone_map_buffer, nullptr, nullptr);
+    gst_object_unref(pad);
+    gst_object_unref(tonemap);
+  }
 
   gst_element_set_state(pipeline, GST_STATE_PLAYING);
   feed(pipeline, "video", video);
@@ -342,14 +388,28 @@ static bool write_file(const std::string &description,
   return written;
 }
 
+static std::string_view parser_of(const sample_ptr &sample) {
+  const auto caps = gst_caps_get_structure(gst_sample_get_caps(sample.get()), 0);
+  return gst_structure_has_name(caps, "video/x-h265") ? "h265parse" : "h264parse";
+}
+
+static bool is_pq(const sample_ptr &sample) {
+  const auto caps = gst_caps_get_structure(gst_sample_get_caps(sample.get()), 0);
+  const auto name = gst_structure_get_string(caps, "colorimetry");
+  GstVideoColorimetry colorimetry;
+  return name && gst_video_colorimetry_from_string(&colorimetry, name) &&
+         colorimetry.transfer == GST_VIDEO_TRANSFER_SMPTE2084;
+}
+
 static bool write_mp4(const Recording &recording, const std::filesystem::path &path) {
   if (recording.video.empty()) {
     logs::log(logs::warning, "[GSTREAMER] No clip to save yet");
     return false;
   }
 
-  std::string description = "appsrc name=video format=time ! h264parse ! mp4mux name=mux faststart=true ! "
-                            "filesink name=file";
+  auto description = fmt::format("appsrc name=video format=time ! {} ! mp4mux name=mux faststart=true ! "
+                                 "filesink name=file",
+                                 parser_of(recording.video.front()));
   if (!recording.audio.empty()) {
     description += " appsrc name=audio format=time ! opusparse ! mux.";
   }
@@ -366,10 +426,20 @@ static void write_thumbnail(const immer::flex_vector<sample_ptr> &video, const s
       keyframe = i;
     }
   }
+  const auto parser = parser_of(video.front());
+  // openh264 only does H.264, HDR clips need whatever H.265 decoder the system has
+  const auto decoder = parser == "h264parse" ? "openh264dec" : "decodebin";
+  // videoconvert can't tone map: an HDR picture goes through it as PQ RGB, for the probe of "tonemap"
+  const auto tone_mapping = is_pq(video.front()) ? "video/x-raw,format=RGBx,width=480,pixel-aspect-ratio=1/1 ! "
+                                                   "identity name=tonemap ! videoconvert ! "
+                                                 : "";
   // JPEG is full range BT.601, unlike what has been encoded
-  write_file("appsrc name=video format=time ! h264parse ! openh264dec ! videoconvert ! videoscale ! "
-             "video/x-raw,format=I420,width=480,pixel-aspect-ratio=1/1,colorimetry=1:4:0:0 ! "
-             "jpegenc snapshot=true ! filesink name=file",
+  write_file(fmt::format("appsrc name=video format=time ! {} ! {} ! videoconvert ! videoscale ! {}"
+                         "video/x-raw,format=I420,width=480,pixel-aspect-ratio=1/1,colorimetry=1:4:0:0 ! "
+                         "jpegenc snapshot=true ! filesink name=file",
+                         parser,
+                         decoder,
+                         tone_mapping),
              path,
              video.drop(keyframe),
              {});
@@ -408,10 +478,14 @@ wolf::config::GstClipCfg fit_to_stream(wolf::config::GstClipCfg cfg, int width, 
   return cfg;
 }
 
+const std::string &video_pipeline(const events::App &app, bool hdr) {
+  return hdr ? app.hevc_hdr_clip_gst_pipeline : app.h264_clip_gst_pipeline;
+}
+
 static std::string
 build_pipeline(const events::App &app, const Recorder &recorder, const wolf::config::GstClipCfg &cfg) {
   const auto name = listener_id(recorder);
-  const auto video = fmt::format(fmt::runtime(app.h264_clip_gst_pipeline),
+  const auto video = fmt::format(fmt::runtime(video_pipeline(app, recorder.hdr)),
                                  fmt::arg("session_id", name),
                                  fmt::arg("producer_id", recorder.id),
                                  fmt::arg("width", cfg.width),
@@ -421,7 +495,7 @@ build_pipeline(const events::App &app, const Recorder &recorder, const wolf::con
                                  fmt::arg("vbv_buffer_size", cfg.bitrate / std::max(1, cfg.fps)),
                                  fmt::arg("slices_per_frame", 1),
                                  fmt::arg("color_range", "mpeg2"),
-                                 fmt::arg("color_space", "bt709"));
+                                 fmt::arg("color_space", recorder.hdr ? "bt2020" : "bt709"));
   const auto audio = fmt::format(fmt::runtime(app.opus_clip_gst_pipeline),
                                  fmt::arg("session_id", name),
                                  fmt::arg("producer_id", recorder.id),
@@ -543,6 +617,7 @@ void start_session_recorder(immer::box<events::StreamSession> session,
   std::shared_ptr<Recorder> recorder(
       new Recorder{.id = session->session_id,
                    .duration = static_cast<GstClockTime>(cfg.duration_sec) * GST_SECOND,
+                   .hdr = session->hdr,
                    .watched_by =
                        [session](const std::string &session_id) {
                          return session_id == session->session_id && *session->producer_id->load() == session_id;
@@ -598,6 +673,7 @@ void start_lobby_recorder(events::Lobby lobby,
   std::shared_ptr<Recorder> recorder(new Recorder{
       .id = lobby.id,
       .duration = static_cast<GstClockTime>(cfg.duration_sec) * GST_SECOND,
+      .hdr = lobby.hdr,
       .watched_by =
           [players](const std::string &session_id) {
             const auto sessions = players->load();

@@ -25,6 +25,11 @@ Config load_or_default(const std::string &source,
                        state::SessionsAtoms running_sessions);
 
 /**
+ * Takes from `defaults` the HDR settings that `video` is missing, for the encoders that are the same in both
+ */
+void add_hdr_defaults(GstVideoCfg &video, const GstVideoCfg &defaults);
+
+/**
  * Side effect, will atomically update the paired clients list in cfg
  * and persist the new state to disk
  */

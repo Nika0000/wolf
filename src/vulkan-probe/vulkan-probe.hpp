@@ -19,8 +19,9 @@ namespace vulkan_probe {
 bool supports_video_encode(std::string_view render_node, std::string_view codec);
 
 /**
- * Whether the GPU behind `render_node` can also encode 10-bit HEVC (Main10) through Vulkan, which HDR needs.
+ * Whether the GPU behind `render_node` can also encode `codec` ("h265" for Main10 or "av1") in 10 bit through Vulkan,
+ * which HDR needs.
  */
-bool supports_hevc_main10_encode(std::string_view render_node);
+bool supports_10bit_encode(std::string_view render_node, std::string_view codec);
 
 } // namespace vulkan_probe
