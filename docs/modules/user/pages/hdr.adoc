@@ -21,8 +21,9 @@ Other apps are rendered in SDR.
 * In Moonlight: HDR enabled, a decoder for HEVC Main10 and, to see the difference, an HDR display.
 * In a browser: a client that asks for HDR and a browser that offers H265 Main10, see xref:webrtc.adoc[].
 
-The game has to support HDR too. Wolf starts the apps of HDR sessions and lobbies with `DXVK_HDR=1`, and the
-Steam image also with `GAMESCOPE_MODE="-b --hdr-enabled"`, unless the app config sets them.
+The game has to support HDR too. Wolf starts the apps of HDR sessions and lobbies with `DXVK_HDR=1` and
+`WOLF_HDR=1`, and the Steam image also with `GAMESCOPE_MODE="-b --hdr-enabled"`, unless the app config sets them.
+`WOLF_HDR` is there for runner images to enable HDR in their own compositor.
 
 The default Steam app runs Sway, which doesn't read `GAMESCOPE_MODE`: to get HDR games replace `RUN_SWAY=true`
 with `RUN_GAMESCOPE=true` in its `env`.
@@ -35,6 +36,7 @@ HDR has its own pipelines in the config: `encoder_pipeline_hdr` of the HEVC enco
 == Sessions and lobbies
 
 Whether a session is HDR is decided when it starts. To resume it the client needs HDR enabled, otherwise quit it first.
+A session made with `POST /api/v1/sessions/create` or `/add` is HDR only with `"hdr": true`.
 
 A lobby is HDR only when it's created with `"hdr": true` in the `video_settings` of `POST /api/v1/lobbies/create`.
 Wolf UI doesn't set it yet.

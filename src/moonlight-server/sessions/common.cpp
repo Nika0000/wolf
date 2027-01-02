@@ -40,6 +40,10 @@ static void set_hdr_env(const events::Runner &runner, immer::map_transient<std::
   if (!app_sets("DXVK_HDR=")) {
     env.set("DXVK_HDR", "1");
   }
+  // Runner images read this to start their compositor in HDR
+  if (!app_sets("WOLF_HDR=")) {
+    env.set("WOLF_HDR", "1");
+  }
   // Only Steam's image splits GAMESCOPE_MODE into flags, gamescope exits on the quoted value in the others
   auto repository = std::string_view(docker.image).substr(docker.image.rfind('/') + 1);
   if (repository.substr(0, repository.find_first_of(":@")) == "steam" && !app_sets("GAMESCOPE_MODE=")) {

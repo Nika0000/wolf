@@ -1265,20 +1265,24 @@ TEST_CASE("HDR runners get the HDR variables unless the app sets them", "[API]")
 
   start(false);
   REQUIRE(runner->received.find("DXVK_HDR") == nullptr);
+  REQUIRE(runner->received.find("WOLF_HDR") == nullptr);
   REQUIRE(runner->received.find("GAMESCOPE_MODE") == nullptr);
 
   start(true);
   REQUIRE(runner->received.at("DXVK_HDR") == "1");
+  REQUIRE(runner->received.at("WOLF_HDR") == "1");
   REQUIRE(runner->received.at("GAMESCOPE_MODE") == "-b --hdr-enabled");
 
-  runner->app_env = {"GAMESCOPE_MODE=-f"};
+  runner->app_env = {"GAMESCOPE_MODE=-f", "WOLF_HDR=0"};
   start(true);
   REQUIRE(runner->received.at("DXVK_HDR") == "1");
+  REQUIRE(runner->received.find("WOLF_HDR") == nullptr);
   REQUIRE(runner->received.find("GAMESCOPE_MODE") == nullptr);
 
   runner->app_env = {};
   runner->image = "ghcr.io/games-on-whales/lutris:edge";
   start(true);
   REQUIRE(runner->received.at("DXVK_HDR") == "1");
+  REQUIRE(runner->received.at("WOLF_HDR") == "1");
   REQUIRE(runner->received.find("GAMESCOPE_MODE") == nullptr);
 }
