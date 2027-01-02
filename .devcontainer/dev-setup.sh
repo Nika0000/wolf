@@ -2,7 +2,7 @@
 set -e
 
 # Dev tools (Fedora base image: use dnf, not apt)
-dnf install -y gdb wayland-protocols zsh zsh-autosuggestions
+dnf install -y gdb wayland-protocols-devel zsh zsh-autosuggestions
 
 # Build and install nvtop
 dnf install -y libdrm-devel systemd-devel ncurses-devel
