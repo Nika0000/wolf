@@ -147,7 +147,7 @@ TEST_CASE("control joypad input packets") {
   REQUIRE(pressed_btns & pkts::CONTROLLER_BTN::A);
 }
 
-TEST_CASE("HDR mode on connect follows the producer of the session", "CONTROL") {
+TEST_CASE("HDR mode follows the producer of the session on connect and on switch", "CONTROL") {
   using namespace wolf::core;
   const std::string aes_key = "EDF04A215C4FBEA20934120C8480D855";
   const int port = 47123;
@@ -166,39 +166,50 @@ TEST_CASE("HDR mode on connect follows the producer of the session", "CONTROL") 
                                                  .stop_when_everyone_leaves = false}});
   auto event_bus = std::make_shared<events::EventBusType>();
   std::thread([sessions, lobbies, event_bus]() {
-    control::run_control(port, sessions, lobbies, event_bus, HDR10_METADATA);
+    // Nothing but the client wakes the server up, so only an immediate send can get through
+    control::run_control(port, sessions, lobbies, event_bus, HDR10_METADATA, 20, std::chrono::minutes(1));
   }).detach();
 
-  // What the server sends right after the client connects, empty when it sends nothing
-  auto received_on_connect = [&]() {
-    std::unique_ptr<ENetHost, decltype(&enet_host_destroy)> client{enet_host_create(AF_INET, nullptr, 1, 1, 0, 0),
-                                                                   enet_host_destroy};
+  using client_host = std::unique_ptr<ENetHost, decltype(&enet_host_destroy)>;
+  ENetEvent event;
+  auto connect = [&]() {
+    client_host client{enet_host_create(AF_INET, nullptr, 1, 1, 0, 0), enet_host_destroy};
     ENetAddress address;
     enet_address_set_host(&address, "127.0.0.1");
     enet_address_set_port(&address, port);
     auto peer = enet_host_connect(client.get(), &address, 1, session.enet_secret_payload);
-
-    bool connected = false;
-    std::string received;
-    ENetEvent event;
-    for (int i = 0; i < 20 && received.empty(); i++) {
-      if (enet_host_service(client.get(), &event, 100) <= 0) {
-        continue;
-      }
-      if (event.type == ENET_EVENT_TYPE_CONNECT) {
-        connected = true;
-      } else if (event.type == ENET_EVENT_TYPE_RECEIVE) {
-        received = decrypt_packet(*(ControlEncryptedPacket *)event.packet->data, aes_key);
+    REQUIRE(enet_host_service(client.get(), &event, 2000) > 0);
+    REQUIRE(event.type == ENET_EVENT_TYPE_CONNECT);
+    return std::pair{std::move(client), peer};
+  };
+  // What the server sends next, empty when it sends nothing
+  auto receive = [&](ENetHost *client) {
+    for (int i = 0; i < 20; i++) {
+      if (enet_host_service(client, &event, 100) > 0 && event.type == ENET_EVENT_TYPE_RECEIVE) {
+        auto message = decrypt_packet(*(ControlEncryptedPacket *)event.packet->data, aes_key);
         enet_packet_destroy(event.packet);
+        return message;
       }
     }
-    enet_peer_disconnect_now(peer, 0);
-    REQUIRE(connected);
-    return received;
+    return std::string{};
   };
 
-  REQUIRE(received_on_connect().empty());
+  {
+    auto [client, peer] = connect();
+    REQUIRE(receive(client.get()).empty());
+    enet_peer_disconnect_now(peer, 0);
+  }
 
   session.producer_id->store(session.session_id);
-  REQUIRE(received_on_connect() == hdr_mode_packet(true, HDR10_METADATA));
+  auto [client, peer] = connect();
+  REQUIRE(receive(client.get()) == hdr_mode_packet(true, HDR10_METADATA));
+
+  // Sent from this thread while the server is waiting for the client
+  event_bus->fire_event(immer::box<events::SwitchStreamProducerEvents>(
+      events::SwitchStreamProducerEvents{.session_id = session.session_id, .hdr = false}));
+  enet_uint32 condition = ENET_SOCKET_WAIT_RECEIVE;
+  REQUIRE(enet_socket_wait(client->socket, &condition, 200) == 0);
+  REQUIRE(condition == ENET_SOCKET_WAIT_RECEIVE);
+  REQUIRE(receive(client.get()) == hdr_mode_packet(false, HDR10_METADATA));
+  enet_peer_disconnect_now(peer, 0);
 }

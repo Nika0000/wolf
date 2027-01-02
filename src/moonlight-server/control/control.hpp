@@ -5,6 +5,7 @@
 #include <events/events.hpp>
 #include <helpers/logger.hpp>
 #include <moonlight/control.hpp>
+#include <mutex>
 #include <range/v3/view.hpp>
 #include <state/data-structures.hpp>
 #include <thread>
@@ -29,7 +30,8 @@ std::shared_ptr<ENetPeer> to_shared_ptr(ENetPeer *peer);
 
 bool encrypt_and_send(std::string_view payload,
                       std::string_view aes_key,
-                      immer::box<std::shared_ptr<ENetPeer>> connected_client);
+                      immer::box<std::shared_ptr<ENetPeer>> connected_client,
+                      std::mutex &enet_mutex);
 
 bool init();
 

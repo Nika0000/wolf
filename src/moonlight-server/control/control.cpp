@@ -3,6 +3,7 @@
 #include <control/input_handler.hpp>
 #include <events/events.hpp>
 #include <immer/box.hpp>
+#include <mutex>
 #include <state/sessions.hpp>
 #include <sys/socket.h>
 
@@ -71,24 +72,29 @@ std::pair<std::string /* ip */, int /* port */> get_ip(const sockaddr *const ip_
   return {std::string{data}, port};
 }
 
-bool send_packet(std::string_view payload, ENetPeer *peer) {
+/* ENet isn't thread safe: `enet_mutex` is held around every call that touches the host */
+bool send_packet(std::string_view payload, ENetPeer *peer, std::mutex &enet_mutex) {
   logs::log(logs::trace, "[ENET] Sending packet");
   auto packet = enet_packet_create(payload.data(), payload.size(), ENET_PACKET_FLAG_RELIABLE);
+  std::lock_guard lock(enet_mutex);
   if (enet_peer_send(peer, 0, packet) < 0) {
     logs::log(logs::warning, "[ENET] Failed to send packet");
     enet_packet_destroy(packet);
     return false;
   }
+  // The control thread may be waiting for the client, it would only send this once it wakes up
+  enet_host_flush(peer->host);
   return true;
 }
 
 bool encrypt_and_send(std::string_view payload,
                       std::string_view aes_key,
-                      immer::box<std::shared_ptr<ENetPeer>> connected_client) {
+                      immer::box<std::shared_ptr<ENetPeer>> connected_client,
+                      std::mutex &enet_mutex) {
   if (auto enet_client = connected_client->get()) {
     try {
       auto encrypted = control::encrypt_packet(aes_key, 0, payload); // TODO: seq?
-      return send_packet({(char *)encrypted.get(), encrypted->full_size()}, enet_client);
+      return send_packet({(char *)encrypted.get(), encrypted->full_size()}, enet_client, enet_mutex);
     } catch (const std::runtime_error &e) {
       logs::log(logs::warning, "[ENET] Unable to encrypt outgoing packet: {}", e.what());
       return false;
@@ -155,13 +161,15 @@ void run_control(int port,
 
   // Shared with the delayed pause threads, which may outlive this function
   auto connected_clients = std::make_shared<immer::atom<enet_clients_map>>();
+  // Shared with the feedback callbacks of the input devices
+  auto enet_mutex = std::make_shared<std::mutex>();
 
-  auto send_to_session = [connected_clients](std::string_view session_id, std::string_view plaintext) {
+  auto send_to_session = [connected_clients, enet_mutex](std::string_view session_id, std::string_view plaintext) {
     const enet_clients_map clients = *connected_clients->load();
     for (auto &[peer, session] : clients) {
       if (session->session_id == session_id) {
         immer::box<std::shared_ptr<ENetPeer>> enet_client = {to_shared_ptr(peer)};
-        encrypt_and_send(plaintext, session->aes_key, enet_client);
+        encrypt_and_send(plaintext, session->aes_key, enet_client, *enet_mutex);
         return;
       }
     }
@@ -179,8 +187,16 @@ void run_control(int port,
         send_to_session(ev->session_id, hdr_mode_packet(ev->hdr, hdr_metadata));
       });
 
+  auto next_event = [&]() {
+    std::lock_guard lock(*enet_mutex);
+    return enet_host_service(host.get(), &event, 0) > 0;
+  };
+
   while (true) {
-    if (enet_host_service(host.get(), &event, timeout.count()) > 0) {
+    // Wait without the lock, so that other threads can send in the meantime
+    enet_uint32 condition = ENET_SOCKET_WAIT_RECEIVE;
+    enet_socket_wait(host->socket, &condition, timeout.count());
+    while (next_event()) {
       auto [client_ip, client_port] = get_ip((sockaddr *)&event.peer->address.address);
       auto client_session = get_current_session(*connected_clients->load(), running_sessions, client_ip, event);
       if (client_session) {
@@ -197,7 +213,7 @@ void run_control(int port,
           // Moonlight starts every connection with HDR off
           if (state::is_producer_hdr(*client_session, lobbies->load())) {
             immer::box<std::shared_ptr<ENetPeer>> enet_client = {to_shared_ptr(event.peer)};
-            encrypt_and_send(hdr_mode_packet(true, hdr_metadata), client_session->aes_key, enet_client);
+            encrypt_and_send(hdr_mode_packet(true, hdr_metadata), client_session->aes_key, enet_client, *enet_mutex);
           }
           break;
         case ENET_EVENT_TYPE_DISCONNECT:
@@ -252,10 +268,10 @@ void run_control(int port,
                     immer::box<PauseStreamEvent>(PauseStreamEvent{.session_id = client_session->session_id}));
               } else if (sub_type == INPUT_DATA) {
                 immer::box<std::shared_ptr<ENetPeer>> enet_client = {to_shared_ptr(event.peer)};
-                ControlFeedbackFn send_feedback = [enet_client,
-                                                   aes_key = client_session->aes_key](std::string_view plaintext) {
-                  encrypt_and_send(plaintext, aes_key, enet_client);
-                };
+                ControlFeedbackFn send_feedback =
+                    [enet_client, enet_mutex, aes_key = client_session->aes_key](std::string_view plaintext) {
+                      encrypt_and_send(plaintext, aes_key, enet_client, *enet_mutex);
+                    };
                 handle_input(client_session.value(), send_feedback, (INPUT_PKT *)decrypted.data());
               } else if (sub_type == IDR_FRAME) {
                 auto ev = IDRRequestEvent{.session_id = client_session->session_id};
@@ -274,6 +290,7 @@ void run_control(int port,
         }
       } else {
         logs::log(logs::warning, "[ENET] Received packet from unrecognised client {}:{}", client_ip, client_port);
+        std::lock_guard lock(*enet_mutex);
         enet_peer_disconnect_now(event.peer, 0);
       }
     }
