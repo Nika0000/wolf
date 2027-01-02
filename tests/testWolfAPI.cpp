@@ -787,6 +787,48 @@ TEST_CASE("An HDR lobby refuses a session without HDR and records no clips", "[A
   REQUIRE_FALSE(lobby.clip_recorder_started->load());
 }
 
+TEST_CASE("A lobby gets the server's producer caps unless it brings its own", "[API]") {
+  auto event_bus = std::make_shared<events::EventBusType>();
+  auto running_sessions = std::make_shared<immer::atom<immer::vector<events::StreamSession>>>();
+  auto config = immer::box<state::Config>(state::load_or_default("config.test.toml", event_bus, running_sessions));
+  auto app_state = immer::box<state::AppState>(state::AppState{
+      .config = config,
+      .pairing_cache = std::make_shared<immer::atom<immer::map<std::string, state::PairCache>>>(),
+      .pairing_atom = std::make_shared<immer::atom<immer::map<std::string, immer::box<events::PairSignal>>>>(),
+      .event_bus = event_bus,
+      .lobbies = std::make_shared<immer::atom<immer::vector<events::Lobby>>>(),
+      .running_sessions = running_sessions});
+
+  std::optional<std::string> caps;
+  auto create_handler = event_bus->register_handler<immer::box<events::CreateLobbyEvent>>(
+      [&caps](const immer::box<events::CreateLobbyEvent> &ev) {
+        caps = ev->video_settings.video_producer_buffer_caps;
+        ev->on_setup_over.get()->set_value(false); // No lobby handlers here, release the waiting request
+      });
+
+  auto runtime_dir = api_runtime_dir();
+  std::thread server_thread([app_state, runtime_dir]() { wolf::api::start_server(runtime_dir, app_state); });
+  server_thread.detach();
+  std::this_thread::sleep_for(std::chrono::milliseconds(42)); // Wait for the server to start
+
+  auto socket_path = api_socket_path();
+  auto curl = curl_ptr(curl_easy_init(), ::curl_easy_cleanup);
+  curl_easy_setopt(curl.get(), CURLOPT_UNIX_SOCKET_PATH, socket_path.c_str());
+  curl_easy_setopt(curl.get(), CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_0);
+
+  auto response = req(curl.get(),
+                      HTTPMethod::POST,
+                      "http://localhost/api/v1/lobbies/create",
+                      R"({"name":"lobby","multi_user":true,"stop_when_everyone_leaves":false,)"
+                      R"("video_settings":{"width":1920,"height":1080,"refresh_rate":60,)"
+                      R"("wayland_render_node":"software","runner_render_node":"software"},)"
+                      R"("audio_settings":{"channel_count":2},"runner_state_folder":"lobby",)"
+                      R"("runner":{"type":"process","run_cmd":"true"}})");
+  REQUIRE(response);
+  REQUIRE_THAT(response->second, ContainsSubstring("\"success\":true"));
+  REQUIRE(caps == state::get_moonlight_profile(config).value()->apps->load()->front()->video_producer_buffer_caps);
+}
+
 TEST_CASE("Lobbies APIs", "[API]") {
   auto event_bus = std::make_shared<events::EventBusType>();
   auto running_sessions = std::make_shared<immer::atom<immer::vector<events::StreamSession>>>();

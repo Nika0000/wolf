@@ -90,6 +90,7 @@ struct Config {
   bool support_hevc;
   bool support_av1;
   bool support_hdr;
+  std::string producer_buffer_caps;
   std::string hdr_producer_buffer_caps;
 
   /* Only set when clips are enabled */

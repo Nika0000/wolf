@@ -3033,7 +3033,14 @@
             "type": "string"
           },
           "video_producer_buffer_caps": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "hdr": {
             "anyOf": [
@@ -3051,8 +3058,7 @@
           "height",
           "refresh_rate",
           "wayland_render_node",
-          "runner_render_node",
-          "video_producer_buffer_caps"
+          "runner_render_node"
         ]
       },
       "wolf__core__virtual_display__DisplayMode": {

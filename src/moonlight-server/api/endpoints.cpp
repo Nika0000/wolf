@@ -888,14 +888,16 @@ void UnixSocketServer::endpoint_LobbyCreate(const wolf::api::HTTPRequest &req, s
     auto default_client_settings = state::ClientSettings{};
     auto client_settings = event.value().client_settings.value().value_or(PartialClientSettings{});
     auto video_settings = event.value().video_settings;
+    const auto &config = state_->app_state->config;
     if (video_settings.hdr.value_or(false)) {
-      const auto &config = state_->app_state->config;
       if (!config->support_hdr) {
         logs::log(logs::warning, "[API] HDR lobby requested but HDR is not available");
         send_http(socket, 500, rfl::json::write(GenericErrorResponse{.error = "HDR is not available"}));
         return;
       }
       video_settings.video_producer_buffer_caps = config->hdr_producer_buffer_caps;
+    } else if (!video_settings.video_producer_buffer_caps) {
+      video_settings.video_producer_buffer_caps = config->producer_buffer_caps;
     }
     auto lobby_id = state::gen_uuid();
     auto create_lobby_ev = events::CreateLobbyEvent{
