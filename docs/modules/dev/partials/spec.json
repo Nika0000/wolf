@@ -2302,6 +2302,17 @@
               }
             ]
           },
+          "hevc_hdr_gst_pipeline": {
+            "description": "HEVC Main10 GStreamer pipeline of HDR sessions (optional, will use defaults if not provided)",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "av1_gst_pipeline": {
             "description": "AV1 GStreamer pipeline (optional, will use defaults if not provided)",
             "anyOf": [
@@ -2348,6 +2359,17 @@
           },
           "start_audio_server": {
             "description": "Start audio server (optional, defaults to true)",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hdr": {
+            "description": "HDR session (optional, defaults to false)",
             "anyOf": [
               {
                 "type": "boolean"

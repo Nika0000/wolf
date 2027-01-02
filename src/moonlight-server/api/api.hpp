@@ -124,6 +124,9 @@ struct StreamSessionCreateRequest {
       h264_gst_pipeline;
   rfl::Description<"HEVC GStreamer pipeline (optional, will use defaults if not provided)", std::optional<std::string>>
       hevc_gst_pipeline;
+  rfl::Description<"HEVC Main10 GStreamer pipeline of HDR sessions (optional, will use defaults if not provided)",
+                   std::optional<std::string>>
+      hevc_hdr_gst_pipeline;
   rfl::Description<"AV1 GStreamer pipeline (optional, will use defaults if not provided)", std::optional<std::string>>
       av1_gst_pipeline;
   rfl::Description<"Render node (optional, will use defaults if not provided)", std::optional<std::string>> render_node;
@@ -132,6 +135,7 @@ struct StreamSessionCreateRequest {
   rfl::Description<"Start virtual compositor (optional, defaults to true)", std::optional<bool>>
       start_virtual_compositor;
   rfl::Description<"Start audio server (optional, defaults to true)", std::optional<bool>> start_audio_server;
+  rfl::Description<"HDR session (optional, defaults to false)", std::optional<bool>> hdr;
 
   rfl::Description<"Runner configuration", events::RunnerTypes> runner;
   rfl::Description<"Client settings (optional)", std::optional<config::ClientSettings>> client_settings;

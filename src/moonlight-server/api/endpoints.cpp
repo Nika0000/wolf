@@ -266,6 +266,12 @@ void UnixSocketServer::endpoint_StreamSessionCreate(const HTTPRequest &req, std:
   }
 
   auto ss = session_req.value();
+  auto hdr = ss.hdr.get().value_or(false);
+  if (hdr && !this->state_->app_state->config->support_hdr) {
+    logs::log(logs::warning, "[API] HDR session requested but HDR is not available");
+    send_http(socket, 500, rfl::json::write(GenericErrorResponse{.error = "HDR is not available"}));
+    return;
+  }
 
   // Get defaults from moonlight profile if available
   auto moonlight_profile = state::get_moonlight_profile(this->state_->app_state->config);
@@ -305,7 +311,8 @@ void UnixSocketServer::endpoint_StreamSessionCreate(const HTTPRequest &req, std:
       .opus_webrtc_gst_pipeline = sample_app->opus_webrtc_gst_pipeline,
       .h264_clip_gst_pipeline = sample_app->h264_clip_gst_pipeline,
       .opus_clip_gst_pipeline = sample_app->opus_clip_gst_pipeline,
-      .hevc_hdr_gst_pipeline = sample_app->hevc_hdr_gst_pipeline,
+      .hdr_producer_buffer_caps = this->state_->app_state->config->hdr_producer_buffer_caps,
+      .hevc_hdr_gst_pipeline = ss.hevc_hdr_gst_pipeline.get().value_or(sample_app->hevc_hdr_gst_pipeline),
       .hevc_hdr_webrtc_gst_pipeline = sample_app->hevc_hdr_webrtc_gst_pipeline};
 
   auto transport_name = ss.transport.get().value_or("moonlight");
@@ -363,6 +370,7 @@ void UnixSocketServer::endpoint_StreamSessionCreate(const HTTPRequest &req, std:
 
   new_session->ip = ss.client_ip.value();
   new_session->rtsp_fake_ip = ss.rtsp_fake_ip.value();
+  new_session->hdr = hdr;
   if (auto timeout_seconds = ss.idle_timeout_seconds.get(); timeout_seconds && *timeout_seconds > 0) {
     new_session->idle_timeout_seconds = *timeout_seconds;
   }
@@ -425,8 +433,16 @@ void UnixSocketServer::endpoint_StreamSessionAdd(const HTTPRequest &req, std::sh
           .opus_webrtc_gst_pipeline = sample_app->opus_webrtc_gst_pipeline,
           .h264_clip_gst_pipeline = sample_app->h264_clip_gst_pipeline,
           .opus_clip_gst_pipeline = sample_app->opus_clip_gst_pipeline,
+          .hdr_producer_buffer_caps = state_->app_state->config->hdr_producer_buffer_caps,
           .hevc_hdr_gst_pipeline = sample_app->hevc_hdr_gst_pipeline,
           .hevc_hdr_webrtc_gst_pipeline = sample_app->hevc_hdr_webrtc_gst_pipeline};
+    }
+
+    // Empty for a server or an app that can't do HDR
+    if (ss.hdr.value_or(false) && choosen_app->hdr_producer_buffer_caps.empty()) {
+      logs::log(logs::warning, "[API] HDR session requested but HDR is not available");
+      send_http(socket, 500, rfl::json::write(GenericErrorResponse{.error = "HDR is not available"}));
+      return;
     }
 
     config::PairedClient choosen_client;
@@ -460,6 +476,7 @@ void UnixSocketServer::endpoint_StreamSessionAdd(const HTTPRequest &req, std::sh
         ss.aes_iv);
     new_session->ip = ss.client_ip;
     new_session->rtsp_fake_ip = ss.rtsp_fake_ip;
+    new_session->hdr = ss.hdr.value_or(false);
     if (ss.idle_timeout_seconds && *ss.idle_timeout_seconds > 0) {
       new_session->idle_timeout_seconds = *ss.idle_timeout_seconds;
     }
