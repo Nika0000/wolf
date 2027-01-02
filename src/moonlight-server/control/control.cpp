@@ -141,6 +141,7 @@ std::shared_ptr<ENetPeer> to_shared_ptr(ENetPeer *peer) {
 
 void run_control(int port,
                  const state::SessionsAtoms &running_sessions,
+                 const std::shared_ptr<immer::atom<immer::vector<events::Lobby>>> &lobbies,
                  const std::shared_ptr<events::EventBusType> &event_bus,
                  int peers,
                  std::chrono::milliseconds timeout,
@@ -193,7 +194,7 @@ void run_control(int port,
           event_bus->fire_event(
               immer::box<ResumeStreamEvent>(ResumeStreamEvent{.session_id = client_session->session_id}));
           // Moonlight starts every connection with HDR off
-          if (client_session->hdr) {
+          if (state::is_producer_hdr(*client_session, lobbies->load())) {
             immer::box<std::shared_ptr<ENetPeer>> enet_client = {to_shared_ptr(event.peer)};
             encrypt_and_send(hdr_mode_packet(true), client_session->aes_key, enet_client);
           }

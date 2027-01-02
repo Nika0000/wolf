@@ -6,6 +6,7 @@ using Catch::Matchers::Equals;
 #include <control/control.hpp>
 #include <cstring>
 #include <moonlight/control.hpp>
+#include <state/sessions.hpp>
 using namespace moonlight::control;
 
 static std::string to_string(const ControlEncryptedPacket &packet) {
@@ -142,4 +143,58 @@ TEST_CASE("control joypad input packets") {
   REQUIRE(input_data->type == pkts::CONTROLLER_MULTI);
   REQUIRE(input_data->active_gamepad_mask == 1);
   REQUIRE(pressed_btns & pkts::CONTROLLER_BTN::A);
+}
+
+TEST_CASE("HDR mode on connect follows the producer of the session", "CONTROL") {
+  using namespace wolf::core;
+  const std::string aes_key = "EDF04A215C4FBEA20934120C8480D855";
+  const int port = 47123;
+  control::init();
+
+  events::StreamSession session{.aes_key = aes_key, .session_id = "1", .ip = "127.0.0.1", .hdr = true};
+  session.enet_secret_payload = 42;
+  session.producer_id->store("sdr-lobby");
+  auto sessions = std::make_shared<immer::atom<immer::vector<events::StreamSession>>>(
+      immer::vector<events::StreamSession>{session});
+  auto lobbies = std::make_shared<immer::atom<immer::vector<events::Lobby>>>(
+      immer::vector<events::Lobby>{events::Lobby{.id = "sdr-lobby",
+                                                 .name = "test_lobby",
+                                                 .started_by_profile_id = "test_profile",
+                                                 .multi_user = true,
+                                                 .stop_when_everyone_leaves = false}});
+  auto event_bus = std::make_shared<events::EventBusType>();
+  std::thread([sessions, lobbies, event_bus]() { control::run_control(port, sessions, lobbies, event_bus); }).detach();
+
+  // What the server sends right after the client connects, empty when it sends nothing
+  auto received_on_connect = [&]() {
+    std::unique_ptr<ENetHost, decltype(&enet_host_destroy)> client{enet_host_create(AF_INET, nullptr, 1, 1, 0, 0),
+                                                                   enet_host_destroy};
+    ENetAddress address;
+    enet_address_set_host(&address, "127.0.0.1");
+    enet_address_set_port(&address, port);
+    auto peer = enet_host_connect(client.get(), &address, 1, session.enet_secret_payload);
+
+    bool connected = false;
+    std::string received;
+    ENetEvent event;
+    for (int i = 0; i < 20 && received.empty(); i++) {
+      if (enet_host_service(client.get(), &event, 100) <= 0) {
+        continue;
+      }
+      if (event.type == ENET_EVENT_TYPE_CONNECT) {
+        connected = true;
+      } else if (event.type == ENET_EVENT_TYPE_RECEIVE) {
+        received = decrypt_packet(*(ControlEncryptedPacket *)event.packet->data, aes_key);
+        enet_packet_destroy(event.packet);
+      }
+    }
+    enet_peer_disconnect_now(peer, 0);
+    REQUIRE(connected);
+    return received;
+  };
+
+  REQUIRE(received_on_connect().empty());
+
+  session.producer_id->store(session.session_id);
+  REQUIRE(received_on_connect() == hdr_mode_packet(true));
 }

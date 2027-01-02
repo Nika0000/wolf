@@ -318,9 +318,9 @@ setup_moonlight_handlers(const immer::box<state::AppState> &app_state,
 
   /* Browser sessions: no RTSP handshake nor RTP ping, the consumer starts right away */
   handlers.push_back(app_state->event_bus->register_handler<immer::box<events::WebRTCSession>>(
-      [ev_bus = app_state->event_bus,
-       running_sessions = app_state->running_sessions](const immer::box<events::WebRTCSession> &sess) {
-        std::thread([sess, ev_bus, running_sessions]() {
+      [ev_bus = app_state->event_bus, running_sessions = app_state->running_sessions, lobbies = app_state->lobbies](
+          const immer::box<events::WebRTCSession> &sess) {
+        std::thread([sess, ev_bus, running_sessions, lobbies]() {
           auto fail = [&sess](std::string_view reason) {
             logs::log(logs::warning, "[WEBRTC] Session {}: {}", sess->session_id, reason);
             if (sess->answer.get()) {
@@ -348,6 +348,7 @@ setup_moonlight_handlers(const immer::box<state::AppState> &app_state,
                                                      .media = sess->media,
                                                      .offer_sdp = sess->offer_sdp,
                                                      .producer_id = sess->producer_id,
+                                                     .hdr = state::is_producer_hdr(*session, lobbies->load()),
                                                      .app_name = sess->app_name,
                                                      .video_pipeline = video_pipeline,
                                                      .audio_pipeline = session->app->opus_webrtc_gst_pipeline,

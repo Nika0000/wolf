@@ -83,6 +83,12 @@ inline std::optional<events::Lobby> get_lobby_by_id(const immer::vector<events::
   }
 }
 
+// A session in a lobby streams the producer of the lobby, not its own
+inline bool is_producer_hdr(const events::StreamSession &session, const immer::vector<events::Lobby> &lobbies) {
+  auto lobby = get_lobby_by_id(lobbies, *session.producer_id->load());
+  return lobby ? lobby->hdr : session.hdr;
+}
+
 inline std::optional<events::Lobby> get_lobby_by_connected_session(const immer::vector<events::Lobby> &lobbies,
                                                                    std::string_view session_id) {
   for (const events::Lobby &lobby : lobbies) {

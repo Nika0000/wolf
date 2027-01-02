@@ -29,6 +29,7 @@ struct PeerParams {
   moonlight::webrtc::MediaSelection media;
   std::string offer_sdp;
   std::string producer_id;
+  bool hdr = false;
   std::string app_name;
   std::string video_pipeline; ///< the app's WebRTC video pipeline for `media.video`, see events::App
   std::string audio_pipeline;

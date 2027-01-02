@@ -16,6 +16,7 @@ using namespace wolf::core;
 
 void run_control(int port,
                  const state::SessionsAtoms &running_sessions,
+                 const std::shared_ptr<immer::atom<immer::vector<events::Lobby>>> &lobbies,
                  const std::shared_ptr<events::EventBusType> &event_bus,
                  int peers = 20,
                  std::chrono::milliseconds timeout = 1000ms,

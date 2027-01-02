@@ -266,7 +266,7 @@ void Peer::Impl::handle_control_open() {
   // As an ENet connect for Moonlight: restarts the idle countdown of a resumed session
   params.session.event_bus->fire_event(
       immer::box<events::ResumeStreamEvent>(events::ResumeStreamEvent{.session_id = params.session.session_id}));
-  if (params.session.hdr) {
+  if (params.hdr) {
     send_control(moonlight::control::hdr_mode_packet(true));
   }
 }

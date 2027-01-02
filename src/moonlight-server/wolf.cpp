@@ -228,8 +228,10 @@ void run() {
   }).detach();
 
   // Control
-  std::thread([sessions = local_state->running_sessions, ev_bus = local_state->event_bus]() {
-    control::run_control(state::get_port(state::CONTROL_PORT), sessions, ev_bus);
+  std::thread([sessions = local_state->running_sessions,
+               lobbies = local_state->lobbies,
+               ev_bus = local_state->event_bus]() {
+    control::run_control(state::get_port(state::CONTROL_PORT), sessions, lobbies, ev_bus);
   }).detach();
 
   // RTP
