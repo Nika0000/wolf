@@ -160,6 +160,7 @@ template <> struct Reflector<events::StreamSession> {
     std::optional<bool> paused;
     std::optional<bool> start_virtual_compositor;
     std::optional<bool> start_audio_server;
+    std::optional<bool> hdr;
 
     std::optional<std::string> session_id;
     std::optional<std::string> app_state_folder;
@@ -181,6 +182,7 @@ template <> struct Reflector<events::StreamSession> {
             .paused = v.paused->load(),
             .start_virtual_compositor = v.app->start_virtual_compositor,
             .start_audio_server = v.app->start_audio_server,
+            .hdr = v.hdr,
             .session_id = v.session_id,
             .app_state_folder = v.app_local_state_folder,
             .app_id = v.app->base.id,

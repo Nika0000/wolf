@@ -504,6 +504,9 @@ TEST_CASE("Sessions APIs", "[API]") {
   REQUIRE(response);
   REQUIRE_THAT(response->second, ContainsSubstring("No clip is recorded"));
   REQUIRE(clipped_session.empty());
+  response = req(curl.get(), HTTPMethod::GET, "http://localhost/api/v1/sessions");
+  REQUIRE(response);
+  REQUIRE_THAT(response->second, ContainsSubstring("\"hdr\":true"));
   set_hdr(false);
 
   // Test that we can stop a session, the reply is held until its runner container has exited,
