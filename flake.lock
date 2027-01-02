@@ -3,17 +3,17 @@
     "gst-wayland-display-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1798820520,
-        "narHash": "sha256-o23bmzfjtvmMQTwAQXlcWCoThD179CC0Ts7YN0vcxcQ=",
+        "lastModified": 1798896157,
+        "narHash": "sha256-3Z/K5+gEGF9puaNvUNR0ATk/MRzdZzgBNH9rmgnIack=",
         "owner": "Nika0000",
         "repo": "gst-wayland-display",
-        "rev": "8d3560ca2d1c25eabb995cc7b25857c76cbac44a",
+        "rev": "9c2dd64586437d883f00850f6d7e0e5bfad4a2bd",
         "type": "github"
       },
       "original": {
         "owner": "Nika0000",
         "repo": "gst-wayland-display",
-        "rev": "8d3560ca2d1c25eabb995cc7b25857c76cbac44a",
+        "rev": "9c2dd64586437d883f00850f6d7e0e5bfad4a2bd",
         "type": "github"
       }
     },

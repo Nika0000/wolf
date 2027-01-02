@@ -10,7 +10,7 @@
     # Single source of truth for the GStreamer patch chain; the rev is pinned
     # like docker/gstreamer.Dockerfile ARG GST_WAYLAND_COMMIT.
     gst-wayland-display-src = {
-      url = "github:Nika0000/gst-wayland-display/8d3560ca2d1c25eabb995cc7b25857c76cbac44a";
+      url = "github:Nika0000/gst-wayland-display/9c2dd64586437d883f00850f6d7e0e5bfad4a2bd";
       flake = false;
     };
   };
@@ -32,7 +32,7 @@
       # ---- pins, mirroring the Dockerfiles --------------------------------
       gstVersion = "1.28.10"; # docker/gstreamer.Dockerfile ARG GSTREAMER_VERSION
       rustVersion = "1.96.0"; # docker/wolf.Dockerfile ARG RUST_VERSION
-      gstWdRev = "8d3560c"; # docker/wolf.Dockerfile / gstreamer.Dockerfile GST_WAYLAND_COMMIT
+      gstWdRev = "9c2dd64"; # docker/wolf.Dockerfile / gstreamer.Dockerfile GST_WAYLAND_COMMIT
       gstInterpipeRev =
         "0c454917cb3cf4f2b2f2729f5f72a4dee072c7c9"; # docker/gstreamer.Dockerfile ARG GST_INTERPIPE_REV
     in
